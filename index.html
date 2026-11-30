@@ -727,7 +727,7 @@ function logout(){
 function initDash(){
   $('dash').style.display='block';
   const ia=USER?.isAdmin;const ra=isRA();
-  $('adl-bar').classList.toggle('hide',!ia&&!ra);
+  $('adl-bar').classList.toggle('hide',!ia&&!ra&&!USER?.isGlobalViewer);
   // Region Admins get the same visible download/upload controls as Admins,
   // while backend authorization continues to restrict them to mapped region cities.
   const canUploadRole = !USER?.isViewOnly && !USER?.isGlobalViewer && (ia || ra || !!USER?.city || (USER?.cities||[]).length > 0);
@@ -861,7 +861,7 @@ function rdKPI(k){
   $('k-cr',(_crPctRaw>0&&_crPctRaw<0.1?_crPctRaw.toFixed(2):_crPctRaw.toFixed(1))+'%');
   $('k-crs','('+_crN+' total) · '+(k.srnPendingCR||0)+' SRN pending · '+fmtN(k.crAmt||0));
   $('k-ap',parseFloat((_apN/_base*100).toFixed(1))+'%');$('k-aps','('+_apN+' orders) · '+fmtN(k.apAmt||0));
-  const _lossNet=k.lossNetAmount||k.lossTotal||0;const _lossRec=k.recoveredAmount||0;
+  const _lossNet=(k.lossNetAmount!=null)?k.lossNetAmount:(k.lossTotal||0);const _lossRec=k.recoveredAmount||0;
   $('k-ls',_lossNet?fmtN(_lossNet):'₹0');$('k-lss','Gross: '+fmtN(k.lossTotal||0)+(_lossRec?' · Rec: '+fmtN(_lossRec):''));
   $('gapc',_apN);
   const crHACount=k.crHighAgeing||0;const crLACount=k.crLowAgeing||0;const crWHRTTotal=crHACount+crLACount;
@@ -1042,7 +1042,7 @@ function chPg(d){PG=Math.max(1,Math.min(TOTAL_PGS,PG+d));loadOrders();}
 function afterOrdersCity(){
   const _cc=(SUM&&SUM.homepageCards||[]).find(c=>c.city===SCITY);const _sk=SUM&&SUM.kpi;
   const ap=_sk?(_sk.actionPending||0):ORDERS.filter(o=>o.actionPending).length;
-  const lossT=(_sk&&_sk.lossTotal)||0;const lossS=(_sk&&_sk.inhouseLoss)||0;
+  const lossT=(_cc&&_cc.lossTotal!=null?_cc.lossTotal:(_sk&&_sk.lossTotal))||0;const lossS=(_cc&&_cc.inhouseLoss!=null?_cc.inhouseLoss:(_sk&&_sk.inhouseLoss))||0;
   const pend02=(_sk&&_sk.pending)||(_cc&&(_cc.pending02||_cc.pending))||ORDERS.filter(o=>o.isPending&&o.actionPending).length;
   const pendMore2=(_sk&&((_sk.moreThan2||0)+(_sk.highAgeing||0)))||(_cc&&((_cc.midAgeing35||0)+(_cc.highAgeing6||0)))||ORDERS.filter(o=>!o.isPending&&o.actionPending).length;
   const ha=(_sk&&_sk.highAgeing)||(_cc&&(_cc.highAgeing6||_cc.highAgeing))||ORDERS.filter(o=>o.isHighAgeing&&o.actionPending).length;
@@ -1092,6 +1092,8 @@ function rdRows(){
   if(!ORDERS.length){$('temp').style.display='block';return;}
   $('temp').style.display='none';
   ORDERS.forEach(o=>{
+    // V2-24: CN Received orders are fully closed — skip from table (not Closure Remark, not active).
+    if(o.isGreen&&!o.isClosureRemark&&!o.srnCompleted&&o.currentUpdate==='CN Received')return;
     // Check permission against each order's mapped city to avoid a global city mismatch.
     const canE=USER?.isAdmin?true:canEdit(o.city||SCITY||USER?.city||'');
     const ch=CHANGES[o.orderId]||{};
@@ -1229,7 +1231,9 @@ function _patchOrdersAndRefreshUI(saveResults,changeMap){
     const act=o.currentAction||'';const upd=o.currentUpdate||'';
     const srnOnly=new Set(['Connected to Warehouse \u2013 SRN Pending','Connected to Retail \u2013 SRN Pending','Pending with 3PL','Order Lost/Rider Absconded','Handover to Marketplace Done (SRN Pending)','Pending with 3P Rider','Marked delivered on THOR but cancelled on admin']);
     const closing=new Set(['CN Received','COD Collected','Loss','Order Lost/Rider Absconded']);
-    o.isClosureRemark=srnOnly.has(act)||closing.has(upd);
+    // V2-24: CN Received is a full closer — not a Closure Remark (removed from active view entirely).
+    // COD Collected stays in Closure Remarks pending verification.
+    o.isClosureRemark=srnOnly.has(act)||(closing.has(upd)&&upd!=='CN Received');
     const closingApplied=closing.has(upd)||act==='Order Lost/Rider Absconded';
     if(closingApplied||o.srnDone)o.isGreen=true;
     if(r.closureStatus==='CLOSED'){o.isGreen=true;o.actionPending=false;}
@@ -1457,7 +1461,7 @@ async function handleUpload(inp){
     $('usave-btn').style.display='none';
     return;
   }
-  const VCHUNK=100; // validate 100 rows per GAS call — well within 6-min limit
+  const VCHUNK=500; // V2-24: validate up to 500 rows per GAS call — cache-hit path is fast enough
   const vChunks=[];
   for(let i=0;i<pendingData.length;i+=VCHUNK)vChunks.push(pendingData.slice(i,i+VCHUNK));
   const allSrvRows=[];
@@ -1580,10 +1584,10 @@ async function saveUploadChanges(){
   const allResults=[];
 
   // ── Chunked save with non-blocking progress chip ─────────────────
-  // CHUNK=50: V2-23 batch writes are fast enough — 50 orders ≈ 30-40s per chunk.
-  // Uses floating chip instead of full-screen overlay so dashboard stays usable.
+  // V2-24: CHUNK=200 — full-matrix write (backend) makes large batches fast.
+  // 200 orders: 2 sheet reads + 1 full setValues ≈ 25-35s, well within 180s.
   // Cache bust only on the final chunk.
-  const CHUNK=50; // 50 orders × batch writes — well within 180s
+  const CHUNK=200; // 200 orders per GAS call with smart full-matrix write
   const FETCH_TIMEOUT=180000;
   const chunks=[];
   for(let i=0;i<allChanges.length;i+=CHUNK)chunks.push(allChanges.slice(i,i+CHUNK));
@@ -1697,17 +1701,57 @@ function downloadMismatchedOrders(){
   const BAD_TYPES=new Set(['mismatch_action','mismatch_update','invalid_action','server_error']);
   const mismatches=_uplBatch.results.filter(r=>!r.valid&&BAD_TYPES.has(r.errorType));
   if(!mismatches.length){toast('No mismatched orders found','amber');return;}
-  // Build XLSX from ONLY the mismatched uploaded rows — not the full sheet
   const origMap=_uplBatch._origMap||new Map();
-  const hdr=['Order ID','Uploaded Action','Uploaded Update','Error Type','Error Detail'];
+  // V2-24: full order data — same columns as city download, plus Uploaded Action/Update + Error detail at end
+  const hdr=[
+    'Order ID','Cancelled Date','Rider Details','GMV',
+    'Vendor City','Customer City','Service Flag','Store Type',
+    'Vendor Delivery Code','Customer Pin Code','Store Code',
+    'Cancellation Stage','Partner','Financial BU','Delivery Partner Code',
+    'SRN Status','CN Number','Reference Number',
+    'Current Action','Current Update','Email Subject Line',
+    'Shipment Received Date','CN Received Date',
+    'Latest MDQ','2nd Last MDQ',
+    'Ageing Days','Ageing Bracket',
+    'City (Mapped)',
+    'Uploaded Action','Uploaded Update',
+    'Error Type','Error Detail'
+  ];
   const rows=mismatches.map(r=>{
     const orig=origMap.get(r.orderId)||{};
-    return[r.orderId,orig.action||'',orig.update||'',r.errorType||'',r.error||''];
+    const s=r.orderSnap||{};
+    return[
+      r.orderId,
+      s.cancelledDate||'', s.riderDetails||'', s.gmv||0,
+      s.vendorCity||'', s.customerCity||'', s.serviceFlag||'', s.storeType||'',
+      s.vendorCode||'', s.customerPincode||'', s.storeCode||'',
+      s.cancellationStage||'', s.partner||'', s.financialBU||'', s.deliveryPartnerCode||'',
+      s.srnStatus||'', s.cnNumber||'', s.referenceNumber||'',
+      s.currentAction||'', s.currentUpdate||'', s.emailSubjectLine||'',
+      s.shipmentRecvDate||'', s.cnReceivedDate||'',
+      s.lastMDQ||'', s.secondLastMDQ||'',
+      s.ageingDays||'', s.ageingBracket||'',
+      s.city||'',
+      orig.action||'', orig.update||'',
+      r.errorType||'', r.error||''
+    ];
   });
   const wb=XLSX.utils.book_new();
   const ws=XLSX.utils.aoa_to_sheet([hdr,...rows]);
-  // Column widths
-  ws['!cols']=[{wch:22},{wch:30},{wch:25},{wch:20},{wch:60}];
+  ws['!cols']=[
+    {wch:22},{wch:14},{wch:20},{wch:10},
+    {wch:14},{wch:14},{wch:14},{wch:14},
+    {wch:14},{wch:12},{wch:14},
+    {wch:16},{wch:12},{wch:12},{wch:16},
+    {wch:12},{wch:16},{wch:16},
+    {wch:28},{wch:28},{wch:30},
+    {wch:16},{wch:16},
+    {wch:14},{wch:14},
+    {wch:12},{wch:14},
+    {wch:14},
+    {wch:28},{wch:28},
+    {wch:18},{wch:60}
+  ];
   XLSX.utils.book_append_sheet(wb,ws,'Mismatched Orders');
   XLSX.writeFile(wb,'mismatched_orders_'+new Date().toISOString().slice(0,10)+'.xlsx');
   toast(mismatches.length+' mismatched rows downloaded','green');
