@@ -229,7 +229,6 @@ tbody tr.tg{background:#F0FDF4;}
 tbody tr.tr{background:var(--redl);}
 tbody tr.tl{background:var(--purplel);}
 tbody tr.tm{background:#FFFBEB;border-left:3px solid #D97706;}
-tbody tr.tc{background:#EEF2FF;border-left:3px solid #6366F1;}
 td{padding:12px 14px;color:var(--t1);vertical-align:middle;white-space:nowrap;}
 .td-id{font-weight:700;font-size:13px;font-family:'SFMono-Regular',Consolas,monospace;letter-spacing:.4px;color:var(--blue);}
 .ec{display:flex;align-items:flex-start;gap:6px;min-width:220px;}
@@ -802,14 +801,13 @@ function popFilters(){
   }
 }
 
-function loadSummary(silent=false){
+function loadSummary(){
   try{
     const raw=localStorage.getItem(LC_KEY);
     if(raw){const{data,ts}=JSON.parse(raw);if(Date.now()-ts<LC_TTL&&data&&data.success){SUM=data;TRD=data.trend||[];_renderSummary(data);loadOrders();return;}}
   }catch(e){}
   /* PERF: for city users, summary + orders load in parallel (cuts perceived load ~40%) */
-  // V2-24: silent=true skips blocking overlay (used for post-upload background refresh)
-  if(!silent)showOv('Loading RTO data…','Please wait');
+  showOv('Loading RTO data…','Please wait');
   const sumEp=API+'?action=getSummary&email='+encodeURIComponent(USER?.email||'')+_cq();
   const ordEp=API+'?action=getOrders&email='+encodeURIComponent(USER?.email||'')+'&page=1&ps='+PAGE_SZ+_cq()+'&'+_fp()+(SCITY?'&pivot=1':'');
   const isCityUser=!USER?.isAdmin&&!isRA()&&USER?.city;
@@ -1103,20 +1101,11 @@ function rdRows(){
     const refNum=ch.refNumber!==undefined?ch.refNumber:(o.referenceNumber||'');
     const codAmt=ch.codAmount!==undefined?ch.codAmount:(o.codAmount||'');
     const isChg=ch.action!==undefined||ch.update!==undefined;
-    // V2-24: CN Received orders that haven't been validated via file upload
-    // stay on dashboard — highlighted indigo, with upload CTA. Orders validated
-    // via handleCNClosureUpload are already removed from ORDERS by that flow.
-    const isCNPending=o.isGreen&&!o.srnCompleted&&!o.isClosureRemark&&o.currentUpdate==='CN Received';
-    const cl=isCNPending?'tc':o.isGreen?'tg':o.hasCODShortfall?'tl':o.actionMismatch?'tm':o.actionPending&&!isChg?'tr':'';
+    const cl=o.isGreen?'tg':o.hasCODShortfall?'tl':o.actionMismatch?'tm':o.actionPending&&!isChg?'tr':'';
     const aeLk=false;const ueLk=false; // edit limit removed — no lock
     let actHtml='',updHtml='';
-    // CN Received pending settlement — show read-only with upload CTA, no editing
-    if(isCNPending){
-      actHtml=`<span class="ro" style="color:#6366F1;">${curAct||'—'}</span>`;
-      updHtml=`<div class="ec"><span style="color:#6366F1;font-weight:700;">⚑ CN Received</span><div style="font-size:11px;color:var(--t3);margin-top:2px;">Settlement not yet validated</div><button onclick="openCNClosureUpload('CN Received')" style="margin-top:4px;padding:2px 10px;border-radius:4px;border:1px solid #6366F1;background:#EEF2FF;color:#4F46E5;font-size:11px;font-weight:700;cursor:pointer;">↑ Upload to validate</button></div>`;
-    }
     // SRN Completed orders: show read-only action, no editing allowed
-    else if(o.isGreen&&o.srnCompleted){
+    if(o.isGreen&&o.srnCompleted){
       actHtml=`<span class="ro" style="color:var(--green);font-weight:600;">✓ ${curAct||'—'}</span>`;
       updHtml=`<span class="ro" style="color:var(--green);">${curUpd||'SRN Done'}</span>`;
     }else if(!canE||aeLk){
@@ -1139,7 +1128,7 @@ function rdRows(){
     }
     const effectiveMismatch=o.actionMismatch&&ch.action===undefined;
     const needUpd=curAct&&!effectiveMismatch&&(o.availableUpdates||[]).length>0;
-    if(!isCNPending&&!(o.isGreen&&o.srnCompleted)){// skip update block for SRN-completed and CN-pending orders (updHtml already set above)
+    if(!(o.isGreen&&o.srnCompleted)){// skip update block for SRN-completed orders (already set above)
     if(!canE||ueLk){updHtml=`<span class="ro">${curUpd||'—'}</span>`;}
     else if(!curAct||effectiveMismatch){updHtml=`<span class="lknote" style="color:var(--t3);">${!curAct?'Set action first':'Set correct action first'}</span>`;}
     else if(!needUpd){updHtml=`<span class="lknote">Awaiting SRN</span>`;}
@@ -1181,7 +1170,7 @@ function rdRows(){
 
 
     tb.insertAdjacentHTML('beforeend',`<tr class="${cl}">
-      <td class="td-id">${o.orderId}${o.actionMismatch?'<br><span class="b ba" style="background:#FFF3CD;color:#856404;border-color:#FFECB5;font-size:9px">⚠ MISMATCH</span>':''}${o.actionPending&&!isChg&&!o.actionMismatch?'<br><span class="b br flash">Action Pending</span>':''}${isCNPending?'<br><span class="b" style="background:#EEF2FF;color:#4F46E5;border-color:#C7D2FE;font-size:9px;">⚑ CN Pending</span>':o.isGreen?'<br><span class="b bg">✓ SRN/Closed</span>':''}</td>
+      <td class="td-id">${o.orderId}${o.actionMismatch?'<br><span class="b ba" style="background:#FFF3CD;color:#856404;border-color:#FFECB5;font-size:9px">⚠ MISMATCH</span>':''}${o.actionPending&&!isChg&&!o.actionMismatch?'<br><span class="b br flash">Action Pending</span>':''}${o.isGreen?'<br><span class="b bg">✓ SRN/Closed</span>':''}</td>
       <td>${o.city||'—'}</td><td>${fmtN(o.gmv||0)}</td>
       <td><span class="b bs">${o.storeType||'—'}</span></td>
       <td><span class="b ${o.partner==='INHOUSE'?'bb':'ba'}">${o.partner||'—'}</span></td>
@@ -1240,9 +1229,7 @@ function _patchOrdersAndRefreshUI(saveResults,changeMap){
     const act=o.currentAction||'';const upd=o.currentUpdate||'';
     const srnOnly=new Set(['Connected to Warehouse \u2013 SRN Pending','Connected to Retail \u2013 SRN Pending','Pending with 3PL','Order Lost/Rider Absconded','Handover to Marketplace Done (SRN Pending)','Pending with 3P Rider','Marked delivered on THOR but cancelled on admin']);
     const closing=new Set(['CN Received','COD Collected','Loss','Order Lost/Rider Absconded']);
-    // V2-24: CN Received is a full closer — not a Closure Remark (removed from active view entirely).
-    // COD Collected stays in Closure Remarks pending verification.
-    o.isClosureRemark=srnOnly.has(act)||(closing.has(upd)&&upd!=='CN Received');
+    o.isClosureRemark=srnOnly.has(act)||closing.has(upd);
     const closingApplied=closing.has(upd)||act==='Order Lost/Rider Absconded';
     if(closingApplied||o.srnDone)o.isGreen=true;
     if(r.closureStatus==='CLOSED'){o.isGreen=true;o.actionPending=false;}
@@ -1660,8 +1647,7 @@ async function saveUploadChanges(){
     _patchOrdersAndRefreshUI(allResults,changeMap);
     if(SCITY)afterOrdersCity();
     // V2-23: refresh KPI cards (Action Pending count etc.) without full page reload
-    // V2-24: silent refresh — dashboard stays usable, no blocking overlay after save
-    if(ok>0){setTimeout(()=>{localStorage.removeItem(LC_KEY);loadSummary(true);},2000);}
+    if(ok>0){setTimeout(()=>{localStorage.removeItem(LC_KEY);loadSummary();},2000);}
     const savedIds=new Set(allResults.filter(r=>r.success).map(r=>r.orderId));
     const failedSaves=allResults.filter(r=>!r.success);
     _uplBatch.results.forEach(r=>{
@@ -1922,19 +1908,18 @@ function openCNClosureUpload(type){
 }
 
 async function handleCNClosureUpload(inp){
-  // V2-24: fully non-blocking — uses save chip, dashboard stays accessible throughout
   const file=inp.files[0];if(!file)return;
-  _showSaveChip('Parsing '+_cnClosureType+' file…','');
+  showOv('Parsing '+_cnClosureType+' file…','Reading Excel');
   const ab=await file.arrayBuffer();
   const wb=XLSX.read(ab,{type:'array'});
   const sh=wb.Sheets[wb.SheetNames[0]];
   const rows=XLSX.utils.sheet_to_json(sh,{header:1,raw:true,defval:''});
-  if(rows.length<2){_hideSaveChip();toast('File is empty','red');inp.value='';return;}
+  if(rows.length<2){hideOv();toast('File is empty','red');inp.value='';return;}
 
   const hdr=rows[0].map(h=>String(h||'').toLowerCase().trim());
   const oi=hdr.findIndex(h=>h.includes('order'));
   const ci=hdr.findIndex(h=>h.includes('cn')||h.includes('consignment'));
-  if(oi<0){_hideSaveChip();toast('Cannot find Order ID column','red');inp.value='';return;}
+  if(oi<0){hideOv();toast('Cannot find Order ID column','red');inp.value='';return;}
 
   const uploadRows=rows.slice(1)
     .filter(r=>String(r[oi]||'').trim())
@@ -1943,42 +1928,33 @@ async function handleCNClosureUpload(inp){
       cnNumber:ci>=0?String(r[ci]||'').trim():''
     }));
 
-  _hideSaveChip();
+  hideOv();
   if(!uploadRows.length){toast('No data rows found','amber');inp.value='';return;}
 
   if(!confirm('Mark '+uploadRows.length+' orders as closed via '+_cnClosureType+'?\nThis will remove them from the dashboard.'))
     {inp.value='';return;}
 
-  _showSaveChip('Uploading '+_cnClosureType+'…','Dashboard stays usable — saving '+uploadRows.length+' orders');
+  showOv('Uploading '+_cnClosureType+' closure…','Saving to backend ('+uploadRows.length+' orders)');
   try{
     const res=await fetch(API,{
       method:'POST',
       headers:{'Content-Type':'text/plain;charset=UTF-8'},
       body:JSON.stringify({action:'cnClosureUpload',email:USER?.email||'',closureType:_cnClosureType,rows:uploadRows})
     }).then(r=>r.json());
-    _hideSaveChip();
+    hideOv();
     if(res.success){
-      // V2-24: immediately patch local ORDERS so table updates without waiting for backend refresh
-      const archivedSet=new Set(uploadRows.map(r=>r.orderId));
-      const before=ORDERS.length;
-      ORDERS=ORDERS.filter(o=>!archivedSet.has(o.orderId));
-      rdRows();
-      const removed=before-ORDERS.length;
-      const msg=(res.saved||0)+' orders closed via "'+_cnClosureType+'"'
-        +(removed?' · '+removed+' removed from dashboard':'')
-        +(res.failed?' · '+res.failed+' IDs not found':'');
+      let msg=res.saved+' orders archived to "'+_cnClosureType+'" tab';
+      if(res.srnSwept)msg+=' · '+res.srnSwept+' SRN-Closed also removed';
+      if(res.failed)msg+=' · '+res.failed+' IDs not found';
       toast(msg,'green');
-      // Bust GAS server cache so fresh KPIs reflect removed orders
-      fetch(API+'?action=bustCache&email='+encodeURIComponent(USER?.email||'')).catch(()=>{});
       localStorage.removeItem(LC_KEY);
-      // Silent background refresh — bust completes in ~1s, so 2s delay is enough
-      setTimeout(()=>{loadSummary(true);loadOrders();},2000);
+      setTimeout(()=>{loadSummary();loadOrders();},1500);
       if(!$('cr-modal').classList.contains('hide'))openCRModal();
       if(res.sheetUrl)console.log('Archive sheet:',res.sheetUrl);
     } else {
       toast(res.error||'Upload failed','red');
     }
-  }catch(e){_hideSaveChip();toast('Network error: '+e.message,'red');}
+  }catch(e){hideOv();toast('Network error: '+e.message,'red');}
   inp.value='';
 }
 
@@ -2040,8 +2016,7 @@ async function moveResolvedOrders(mode){
   const m=mode||'both';
   const modeLabel=m==='srn'?'SRN-completed':m==='cr'?'Closure-Remarks':'SRN-completed + Closure-Remarks';
   if(!confirm('This will archive all '+modeLabel+' orders to ORDERS_BACKUP_RTO and remove them from this dashboard.\n\nContinue?'))return;
-  // V2-24: non-blocking — chip shows progress, dashboard stays usable during 30-60s archive
-  _showSaveChip('Archiving '+modeLabel+' orders…','Dashboard stays usable — this may take 30–60 s');
+  showOv('Archiving orders…','Moving '+modeLabel+' rows — this may take 30–60 s, please wait');
   try{
     const ctrl=new AbortController();
     const timer=setTimeout(()=>ctrl.abort(),300000); // 5-min hard timeout
@@ -2052,11 +2027,11 @@ async function moveResolvedOrders(mode){
       r=await res.json();
     }catch(fe){
       clearTimeout(timer);
-      _hideSaveChip();
+      hideOv();
       toast(fe.name==='AbortError'?'Archive timed out — try again with fewer rows':'Network error: '+fe.message,'red');
       return;
     }
-    _hideSaveChip();
+    hideOv();
     if(!r.success){toast(r.error||'Archive failed','red');return;}
     const total=(r.movedSrn||0)+(r.movedCr||0);
     if(total===0){toast('No matching orders found','amber');return;}
@@ -2065,10 +2040,10 @@ async function moveResolvedOrders(mode){
     if(r.movedSrn) parts.push(r.movedSrn+' SRN Completed');
     if(r.movedCr)  parts.push(r.movedCr+' Closure Remarks');
     const linkHtml=r.sheetUrl?` <a href="${r.sheetUrl}" target="_blank" style="color:var(--blue);text-decoration:underline;">Open Sheet ↗</a>`:'';
-    // V2-24: bust cache + silent refresh — no second blocking overlay
-    fetch(API+'?action=bustCache&email='+encodeURIComponent(USER?.email||'')).catch(()=>{});
+    // Refresh KPIs since rows were removed
     localStorage.removeItem(LC_KEY);
-    setTimeout(()=>{loadSummary(true);loadOrders();},2000);
+    await loadSummary();
+    loadOrders();
     // Persistent banner
     const banner=document.createElement('div');
     banner.style.cssText='position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:9999;padding:14px 24px;border-radius:10px;background:#F0FDF4;border:2px solid #86EFAC;color:#166534;font-weight:700;font-size:14px;box-shadow:0 4px 20px rgba(0,0,0,.12);display:flex;align-items:center;gap:12px;';
