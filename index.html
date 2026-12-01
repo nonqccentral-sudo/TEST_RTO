@@ -2084,15 +2084,24 @@ async function generateReport(){
       updatedToday=all.filter(o=>o.actionDate&&o.actionDate.slice(0,10)===today).length;
     }catch(e){}
 
-    // ── 2. Accurate loss numbers: getLossOrders (same source as loss modal) ──
-    let lossGross=k.lossTotal||0, lossRec=k.recoveredAmount||0, lossNet=k.lossNetAmount||0;
+    // ── 2. Loss numbers + CN Received (uploaded recovery) ──
+    let lossGross=k.lossTotal||0, lossNet=k.lossNetAmount||0;
+    let cnRecdCount=0, cnRecdAmt=0;
     try{
-      const ep2=API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq();
-      const res2=await fetch(ep2);const ld=await res2.json();
+      const [res2, resCN] = await Promise.all([
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq()),
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered'+_cq())
+      ]);
+      const ld=await res2.json();
       if(ld&&ld.success&&ld.lossTotal!==undefined){
         lossGross=ld.lossTotal||0;
-        lossRec=ld.recoveredAmount||0;
         lossNet=ld.lossNetAmount||0;
+      }
+      const cnData=await resCN.json();
+      if(cnData&&cnData.success){
+        const cnOrders=cnData.orders||[];
+        cnRecdCount=cnOrders.length;
+        cnRecdAmt=cnOrders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
       }
     }catch(e){}
 
@@ -2111,149 +2120,181 @@ async function generateReport(){
     // so recovery % is not shown — only gross and net loss are displayed
 
     const html=`<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><title>RTO Report — ${today}</title>
+<html><head><meta charset="UTF-8"><title>RTO Daily Operations Report — ${today}</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box;}
-  body{font-family:'Segoe UI',system-ui,sans-serif;background:#f8fafc;color:#1e293b;}
-  .wrap{max-width:740px;margin:0 auto;padding:28px 20px;}
-  .header{background:linear-gradient(135deg,#0ea5e9 0%,#6366f1 100%);color:#fff;padding:24px 28px;border-radius:14px;margin-bottom:20px;}
-  .h-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
-  .brand{font-size:11px;font-weight:700;opacity:.8;letter-spacing:.5px;text-transform:uppercase;}
-  .title{font-size:22px;font-weight:800;margin:5px 0 3px;}
-  .sub{font-size:12px;opacity:.75;}
-  .badge{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.3);border-radius:20px;padding:4px 12px;font-size:11px;font-weight:600;white-space:nowrap;flex-shrink:0;}
-  .summary{background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:16px 20px;margin-bottom:18px;font-size:13.5px;line-height:1.7;color:#334155;}
-  .summary strong{color:#0f172a;}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;}
-  .card{background:#fff;border:1px solid #e2e8f0;border-radius:11px;padding:18px 20px;}
-  .card.full{grid-column:1/-1;}
-  .ctitle{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:#64748b;margin-bottom:12px;display:flex;align-items:center;gap:6px;}
-  .cico{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:11px;flex-shrink:0;}
-  .big{font-size:34px;font-weight:800;color:#0f172a;line-height:1;}
-  .bigsub{font-size:12px;color:#64748b;margin-top:3px;}
-  .row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9;}
-  .row:last-child{border-bottom:none;}
-  .rl{font-size:12.5px;color:#475569;}
-  .rv{font-size:12.5px;font-weight:700;color:#0f172a;text-align:right;}
-  .rs{font-size:10.5px;color:#94a3b8;margin-top:1px;}
-  .pill{display:inline-block;padding:1px 7px;border-radius:20px;font-size:10.5px;font-weight:700;margin-left:4px;}
-  .g{background:#dcfce7;color:#15803d;}
-  .a{background:#fef3c7;color:#b45309;}
-  .r{background:#fee2e2;color:#dc2626;}
-  .b{background:#eff6ff;color:#1d4ed8;}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
-  .rec-box{display:flex;flex-direction:column;justify-content:center;align-items:center;padding:14px;background:#f8fafc;border-radius:9px;border:1px solid #e2e8f0;}
-  .footer{text-align:center;font-size:10.5px;color:#94a3b8;margin-top:22px;padding-top:14px;border-top:1px solid #e2e8f0;}
+  body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#1a1a2e;font-size:13px;}
+  .page{max-width:760px;margin:0 auto;padding:32px 36px;}
+
+  /* Header */
+  .hdr{border-bottom:3px solid #1e3a5f;padding-bottom:16px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:flex-end;}
+  .hdr-left .org{font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#64748b;margin-bottom:4px;}
+  .hdr-left .doc-title{font-size:20px;font-weight:700;color:#1e3a5f;line-height:1.2;}
+  .hdr-left .doc-sub{font-size:11px;color:#64748b;margin-top:3px;}
+  .hdr-right{text-align:right;}
+  .hdr-right .date-box{background:#1e3a5f;color:#fff;padding:6px 14px;border-radius:4px;font-size:11px;font-weight:600;letter-spacing:.3px;}
+  .hdr-right .asof{font-size:10px;color:#94a3b8;margin-top:5px;}
+
+  /* Executive Summary */
+  .exec{background:#f8fafc;border-left:4px solid #1e3a5f;padding:12px 16px;margin-bottom:22px;border-radius:0 6px 6px 0;}
+  .exec-label{font-size:9.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#64748b;margin-bottom:6px;}
+  .exec p{font-size:12.5px;line-height:1.75;color:#334155;}
+  .exec strong{color:#1e3a5f;font-weight:700;}
+
+  /* Section heading */
+  .sec-head{font-size:9px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;margin:18px 0 8px;padding-bottom:4px;border-bottom:1px solid #e2e8f0;}
+
+  /* KPI row */
+  .kpi-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;}
+  .kpi-box{border:1px solid #e2e8f0;border-radius:6px;padding:14px 16px;}
+  .kpi-label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.7px;color:#64748b;margin-bottom:6px;}
+  .kpi-val{font-size:28px;font-weight:700;color:#1e3a5f;line-height:1;}
+  .kpi-sub{font-size:11px;color:#64748b;margin-top:3px;}
+
+  /* Data table */
+  table{width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12px;}
+  th{background:#f1f5f9;text-align:left;padding:7px 10px;font-size:9.5px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:#475569;border-bottom:1px solid #cbd5e1;}
+  th:last-child,td:last-child{text-align:right;}
+  td{padding:8px 10px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:middle;}
+  tr:last-child td{border-bottom:none;}
+  .tag{display:inline-block;padding:2px 7px;border-radius:3px;font-size:10px;font-weight:700;letter-spacing:.3px;}
+  .tag-g{background:#dcfce7;color:#15803d;}
+  .tag-a{background:#fef9c3;color:#a16207;}
+  .tag-r{background:#fee2e2;color:#dc2626;}
+  .tag-b{background:#eff6ff;color:#1d4ed8;}
+  .bold{font-weight:700;color:#1e3a5f;}
+  .red{color:#dc2626;font-weight:700;}
+
+  /* Footer */
+  .ftr{margin-top:28px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;}
+  .ftr-left{font-size:10px;color:#94a3b8;}
+  .ftr-right{font-size:10px;color:#94a3b8;text-align:right;}
+
+  /* Confidential banner */
+  .conf{text-align:center;font-size:9px;letter-spacing:1px;text-transform:uppercase;color:#cbd5e1;margin-bottom:10px;}
+
   @media print{
     body{background:#fff;}
-    .wrap{padding:12px;}
-    .header,.summary{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .page{padding:20px 24px;}
+    .hdr,.exec,.kpi-box{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   }
 </style></head>
-<body><div class="wrap">
+<body>
+<div class="page">
 
-<div class="header">
-  <div class="h-top">
-    <div>
-      <div class="brand">1mg · RTO Operations</div>
-      <div class="title">Daily Operations Report</div>
-      <div class="sub">Generated: ${genTime}&nbsp;·&nbsp;Data as of: ${asOfTime}</div>
+  <div class="conf">Internal Use Only &nbsp;·&nbsp; 1mg Logistics &amp; Operations</div>
+
+  <div class="hdr">
+    <div class="hdr-left">
+      <div class="org">1mg Technologies · RTO Operations</div>
+      <div class="doc-title">Daily Operations Report</div>
+      <div class="doc-sub">Return-to-Origin (RTO) Status Summary — PAN India</div>
     </div>
-    <div class="badge">📅 ${today}</div>
-  </div>
-</div>
-
-<div class="summary">
-  Right now there are <strong>${total.toLocaleString('en-IN')} active RTO orders</strong> across all cities, worth <strong>${f(k.totalAmount||0)}</strong> in total GMV.
-  ${newToday>0?`Today <strong>${newToday} new orders</strong> came in.`:'No new orders have come in today.'}
-  ${updatedToday>0?`<strong>${updatedToday} orders</strong> got an action/update today.`:'No action updates logged today yet.'}
-  Average order age is <strong>${avgAge} days</strong>.
-  ${(k.highAgeing||0)>0?`<strong>${k.highAgeing.toLocaleString('en-IN')} orders are stuck for 5+ days</strong> — these need urgent attention.`:''}
-  ${lossNet>0?`Active loss exposure (net) stands at <strong>${f(lossNet)}</strong>.`:''}
-</div>
-
-<div class="grid">
-
-  <!-- Total -->
-  <div class="card">
-    <div class="ctitle"><div class="cico" style="background:#eff6ff;">📦</div>Total RTO — PAN India</div>
-    <div class="big">${total.toLocaleString('en-IN')}</div>
-    <div class="bigsub">${f(k.totalAmount||0)} GMV across all cities</div>
-  </div>
-
-  <!-- Today -->
-  <div class="card">
-    <div class="ctitle"><div class="cico" style="background:#f0fdf4;">📅</div>Today's Activity</div>
-    <div class="row">
-      <span class="rl">🆕 New orders added today</span>
-      <div class="rv">${newToday}</div>
-    </div>
-    <div class="row">
-      <span class="rl">✏️ Orders updated today</span>
-      <div class="rv">${updatedToday}</div>
+    <div class="hdr-right">
+      <div class="date-box">Report Date: ${today}</div>
+      <div class="asof">Data refreshed: ${asOfTime}</div>
     </div>
   </div>
 
-  <!-- Status -->
-  <div class="card">
-    <div class="ctitle"><div class="cico" style="background:#f0fdf4;">📋</div>Current Status</div>
-    <div class="row">
-      <span class="rl">✅ SRN Completed <span style="font-size:10px;color:#94a3b8;">(return done)</span></span>
-      <div><div class="rv">${(k.srnCompleted||0).toLocaleString('en-IN')}<span class="pill g">${pct(k.srnCompleted||0)}%</span></div><div class="rs">${f(k.srnAmt||0)}</div></div>
+  <div class="exec">
+    <div class="exec-label">Executive Summary</div>
+    <p>As of this report, there are <strong>${total.toLocaleString('en-IN')} active RTO orders</strong> pending across all cities, with a total GMV of <strong>${f(k.totalAmount||0)}</strong>.
+    ${newToday>0?`<strong>${newToday} new RTO orders</strong> were initiated today.`:'No new RTO orders were recorded today.'}
+    ${updatedToday>0?`<strong>${updatedToday} orders</strong> received an action update today.`:'No action updates were logged today.'}
+    Average order aging stands at <strong>${avgAge} days</strong>.${(k.highAgeing||0)>0?` <strong>${k.highAgeing.toLocaleString('en-IN')} orders have exceeded 5 days</strong> and require immediate follow-up.`:''}
+    ${lossNet>0?`Net active loss exposure is <strong>${f(lossNet)}</strong>.`:''}</p>
+  </div>
+
+  <div class="sec-head">1. Volume Overview</div>
+  <div class="kpi-row">
+    <div class="kpi-box">
+      <div class="kpi-label">Total Active RTO Orders</div>
+      <div class="kpi-val">${total.toLocaleString('en-IN')}</div>
+      <div class="kpi-sub">PAN India &nbsp;·&nbsp; GMV: ${f(k.totalAmount||0)}</div>
     </div>
-    <div class="row">
-      <span class="rl">📋 Closure Remarks <span style="font-size:10px;color:#94a3b8;">(SRN awaited)</span></span>
-      <div><div class="rv">${(k.closureRemarks||0).toLocaleString('en-IN')}<span class="pill b">${pct(k.closureRemarks||0)}%</span></div><div class="rs">${f(k.crAmt||0)} · SRN pending: ${k.srnPendingCR||0}</div></div>
-    </div>
-    <div class="row">
-      <span class="rl">⚠️ Action Pending <span style="font-size:10px;color:#94a3b8;">(needs update)</span></span>
-      <div><div class="rv">${(k.actionPending||0).toLocaleString('en-IN')}<span class="pill a">${pct(k.actionPending||0)}%</span></div><div class="rs">${f(k.apAmt||0)}</div></div>
+    <div class="kpi-box">
+      <div class="kpi-label">Today's Activity (${today})</div>
+      <div class="kpi-val">${newToday}</div>
+      <div class="kpi-sub">New orders &nbsp;·&nbsp; ${updatedToday} updated</div>
     </div>
   </div>
 
-  <!-- Ageing -->
-  <div class="card">
-    <div class="ctitle"><div class="cico" style="background:#fef9c3;">⏱️</div>How Old Are the Orders?</div>
-    <div class="row">
-      <span class="rl">🟢 0–2 days old <span style="font-size:10px;color:#94a3b8;">(fresh)</span></span>
-      <div><div class="rv">${(k.pending||0).toLocaleString('en-IN')}<span class="pill g">${pct(k.pending||0)}%</span></div><div class="rs">${f(k.pendingAmt||0)}</div></div>
-    </div>
-    <div class="row">
-      <span class="rl">🟡 3–5 days old</span>
-      <div><div class="rv">${(k.moreThan2||0).toLocaleString('en-IN')}<span class="pill a">${pct(k.moreThan2||0)}%</span></div><div class="rs">${f(k.moreThan2Amt||0)}</div></div>
-    </div>
-    <div class="row">
-      <span class="rl">🔴 5+ days old <span style="font-size:10px;color:#94a3b8;">(urgent)</span></span>
-      <div><div class="rv">${(k.highAgeing||0).toLocaleString('en-IN')}<span class="pill r">${pct(k.highAgeing||0)}%</span></div><div class="rs">${f(k.highAgeingAmt||0)}</div></div>
-    </div>
-    <div class="row">
-      <span class="rl" style="font-weight:600;">📊 Average Age</span>
-      <div class="rv" style="color:#7c3aed;font-size:15px;">${avgAge} days</div>
-    </div>
+  <div class="sec-head">2. Order Status Breakdown</div>
+  <table>
+    <thead><tr><th>Status</th><th>Description</th><th>Orders</th><th>Share</th><th>GMV Value</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="tag tag-g">SRN Completed</span></td>
+        <td style="color:#64748b;font-size:11px;">Return process completed</td>
+        <td class="bold">${(k.srnCompleted||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.srnCompleted||0)}%</td>
+        <td>${f(k.srnAmt||0)}</td>
+      </tr>
+      <tr>
+        <td><span class="tag tag-b">Closure Remarks</span></td>
+        <td style="color:#64748b;font-size:11px;">CR filed, SRN awaited (${k.srnPendingCR||0} pending)</td>
+        <td class="bold">${(k.closureRemarks||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.closureRemarks||0)}%</td>
+        <td>${f(k.crAmt||0)}</td>
+      </tr>
+      <tr>
+        <td><span class="tag tag-a">Action Pending</span></td>
+        <td style="color:#64748b;font-size:11px;">Requires team action/update</td>
+        <td class="bold">${(k.actionPending||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.actionPending||0)}%</td>
+        <td>${f(k.apAmt||0)}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="sec-head">3. Ageing Analysis</div>
+  <table>
+    <thead><tr><th>Ageing Bucket</th><th>Orders</th><th>Share</th><th>GMV Value</th><th>Priority</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>0 – 2 Days</td>
+        <td class="bold">${(k.pending||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.pending||0)}%</td>
+        <td>${f(k.pendingAmt||0)}</td>
+        <td><span class="tag tag-g">Normal</span></td>
+      </tr>
+      <tr>
+        <td>3 – 5 Days</td>
+        <td class="bold">${(k.moreThan2||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.moreThan2||0)}%</td>
+        <td>${f(k.moreThan2Amt||0)}</td>
+        <td><span class="tag tag-a">Follow Up</span></td>
+      </tr>
+      <tr>
+        <td>5+ Days (High Ageing)</td>
+        <td class="bold red">${(k.highAgeing||0).toLocaleString('en-IN')}</td>
+        <td>${pct(k.highAgeing||0)}%</td>
+        <td>${f(k.highAgeingAmt||0)}</td>
+        <td><span class="tag tag-r">Urgent</span></td>
+      </tr>
+      <tr style="background:#f8fafc;">
+        <td style="font-weight:700;color:#1e3a5f;">Average Aging</td>
+        <td colspan="4" style="font-weight:700;color:#7c3aed;">${avgAge} days</td>
+      </tr>
+    </tbody>
+  </table>
+
+  ${lossGross>0||cnRecdCount>0?`
+  <div class="sec-head">4. Loss &amp; Exposure</div>
+  <table>
+    <thead><tr><th>Metric</th><th>Orders</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Gross Loss GMV (Active Loss Orders)</td><td>—</td><td class="red">${f(lossGross)}</td></tr>
+      ${cnRecdCount>0?`<tr><td style="color:#15803d;font-weight:600;">CN Received (Recovery Uploaded)</td><td style="color:#15803d;font-weight:700;">${cnRecdCount}</td><td style="color:#15803d;font-weight:700;">${f(cnRecdAmt)}</td></tr>`:''}
+      <tr style="background:#fef2f2;"><td style="font-weight:700;color:#1e3a5f;">Net Loss Exposure</td><td>—</td><td class="red" style="font-size:14px;">${f(lossNet)}</td></tr>
+    </tbody>
+  </table>`:''}
+
+  <div class="ftr">
+    <div class="ftr-left">Generated automatically · 1mg RTO Operations Dashboard<br>Report generated: ${genTime}</div>
+    <div class="ftr-right">For internal use only<br>Refer to RTO Action &amp; Update Mapping for definitions</div>
   </div>
 
-  <!-- Loss -->
-  <div class="card full">
-    <div class="ctitle"><div class="cico" style="background:#fff1f2;">💰</div>Loss Summary</div>
-    <div class="row">
-      <span class="rl">📉 Total Loss GMV <span style="font-size:10px;color:#94a3b8;">(active loss orders)</span></span>
-      <div class="rv" style="color:#dc2626;">${f(lossGross)}</div>
-    </div>
-    <div class="row">
-      <span class="rl" style="font-weight:700;">📌 Net Loss Amount <span style="font-size:10px;color:#94a3b8;font-weight:400;">(still at risk)</span></span>
-      <div class="rv" style="color:#dc2626;font-size:16px;">${f(lossNet)}</div>
-    </div>
-    <div class="row" style="border-bottom:none;">
-      <span class="rl">📦 Active Loss Orders</span>
-      <div><div class="rv">${(k.lossTotal!=null?(k.lossOrderCount||'—'):'—')}</div><div class="rs">Recovery tracking available in dashboard</div></div>
-    </div>
-  </div>
-
-</div>
-
-<div class="footer">
-  Auto-generated from 1mg RTO Operations Dashboard &nbsp;·&nbsp; For queries, refer to the RTO Action &amp; Update Mapping guide or reach out to the ops team.
-</div>
 </div>
 </body></html>`;
 
