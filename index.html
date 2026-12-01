@@ -2287,12 +2287,19 @@ async function generateReport(){
   </div>
 
 </div>
-<script>window.onload=function(){window.print();}<\/script>
 </body></html>`;
 
-    const w=window.open('','_blank','width=820,height=950');
-    if(!w){toast('Allow popups to view the report','amber');return;}
-    w.document.write(html);w.document.close();
+    // Use hidden iframe — avoids popup blocker entirely
+    const old=document.getElementById('_rpt_frame');if(old)old.remove();
+    const fr=document.createElement('iframe');
+    fr.id='_rpt_frame';
+    fr.style.cssText='position:fixed;top:-9999px;left:-9999px;width:820px;height:950px;border:none;';
+    document.body.appendChild(fr);
+    fr.contentDocument.open();fr.contentDocument.write(html);fr.contentDocument.close();
+    setTimeout(()=>{
+      try{fr.contentWindow.focus();fr.contentWindow.print();}catch(e){}
+      setTimeout(()=>{if(fr.parentNode)fr.parentNode.removeChild(fr);},3000);
+    },600);
   }catch(e){
     console.error(e);toast('Could not generate report — check console','red');
   }finally{
