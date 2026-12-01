@@ -88,6 +88,16 @@ body{font-family:var(--font);background:var(--bg);color:var(--t1);font-size:14px
 #bg-upload .bg-ring{width:18px;height:18px;border:2px solid rgba(255,255,255,.25);border-top-color:#60A5FA;border-radius:50%;animation:spin .75s linear infinite;flex-shrink:0;}
 #bg-upload .bg-txt{display:flex;flex-direction:column;gap:1px;}
 #bg-upload .bg-sub{font-size:10px;color:rgba(255,255,255,.5);font-weight:400;}
+/* CN Closure result modal */
+#cn-result-modal .cr-row{display:flex;align-items:flex-start;gap:12px;padding:14px 0;border-bottom:1px solid var(--border);}
+#cn-result-modal .cr-row:last-child{border-bottom:none;}
+#cn-result-modal .cr-icon{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;}
+#cn-result-modal .cr-info{flex:1;min-width:0;}
+#cn-result-modal .cr-label{font-size:12px;color:var(--t2);font-weight:600;margin-bottom:2px;}
+#cn-result-modal .cr-val{font-size:22px;font-weight:900;line-height:1;}
+#cn-result-modal .cr-sub{font-size:11px;color:var(--t3);margin-top:3px;}
+#cn-result-modal .cr-dl{display:inline-flex;align-items:center;gap:5px;margin-top:8px;padding:5px 12px;border-radius:6px;background:var(--surf2);border:1px solid var(--border);font-size:11px;font-weight:700;color:var(--t2);cursor:pointer;transition:background .15s;}
+#cn-result-modal .cr-dl:hover{background:var(--surf3);}
 #filter-spinner{display:none;align-items:center;gap:6px;font-size:11px;color:var(--blue);font-weight:600;}
 #filter-spinner.vis{display:flex;}
 .fspin{width:14px;height:14px;border:2px solid #BFDBFE;border-top-color:var(--blue);border-radius:50%;animation:spin .6s linear infinite;}
@@ -464,6 +474,17 @@ td{padding:12px 14px;color:var(--t1);vertical-align:middle;white-space:nowrap;}
     <div class="mbody" id="hist-body"></div>
   </div>
 </div>
+<!-- CN Closure Upload Result Modal -->
+<div class="mbg hide" id="cn-result-modal" onclick="if(event.target===this)$('cn-result-modal').classList.add('hide')">
+  <div class="modal" style="max-width:480px">
+    <div class="mhdr"><h2 id="cn-result-title">Upload Complete</h2><button class="mclose" onclick="$('cn-result-modal').classList.add('hide')">&#10005;</button></div>
+    <div class="mbody" style="padding:16px 22px;" id="cn-result-body"></div>
+    <div style="padding:12px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;">
+      <a id="cn-result-sheet-link" href="#" target="_blank" style="padding:8px 16px;border-radius:7px;background:var(--surf2);border:1px solid var(--border);font-size:12px;font-weight:700;color:var(--t2);text-decoration:none;display:none;">&#128279; Open Archive Sheet</a>
+      <button onclick="$('cn-result-modal').classList.add('hide')" style="padding:8px 18px;border-radius:7px;background:var(--blue);color:#fff;border:none;font-size:13px;font-weight:700;cursor:pointer;">Done</button>
+    </div>
+  </div>
+</div>
 <div id="bg-upload" class="hide">
   <div class="bg-ring"></div>
   <div class="bg-txt"><span id="bg-upload-msg">Uploading…</span><span class="bg-sub" id="bg-upload-sub"></span></div>
@@ -582,6 +603,7 @@ td{padding:12px 14px;color:var(--t1);vertical-align:middle;white-space:nowrap;}
     <div class="fdiv"></div>
     <div id="filter-spinner"><div class="fspin"></div>Loading&hellip;</div>
     <button class="fbtn" style="background:var(--blue);border-color:var(--blue);color:#fff;" onclick="apF()">&#10003; Submit</button>
+    <button id="cn-unvalidated-btn" class="fbtn" style="display:none;background:var(--amber);border-color:var(--amber);color:#fff;" onclick="downloadUnvalidatedCN()" title="Download orders with CN Received action still in dashboard">&#11015; Unvalidated CN</button>
   </div>
   <div class="main" id="main-top">
     <div class="sec">
@@ -680,7 +702,7 @@ td{padding:12px 14px;color:var(--t1);vertical-align:middle;white-space:nowrap;}
 
 <script>
 
-const API='https://script.google.com/macros/s/AKfycbzE2AR4lwSguuTdao2dV19AovJbaZbZwh4_T6AO-npbD_hbzkAMlJRsLnLeWw0ju-Vycg/exec';
+const API='https://script.google.com/macros/s/AKfycbyl-fufCLDWs_0w-55CvijsaVzeHRlHu6xqcbEDDr4qnFhBjoOeEc0G8CUpGYK0OA_k/exec';
 const LC_KEY='rto_sum_v2343';
 const LC_TTL=30*60*1000;  // 30 min (was 20) — matches server cache TTL
 const PAGE_SZ=100;
@@ -747,6 +769,8 @@ function initDash(){
   if(topUpload) topUpload.style.display = canUploadRole && (ia || ra) ? '' : 'none';
   const moveResolvedBtn = $('move-resolved-btn');
   if(moveResolvedBtn) moveResolvedBtn.style.display = ia ? '' : 'none'; // Admin-only
+  const unvBtn=$('cn-unvalidated-btn');
+  if(unvBtn) unvBtn.style.display=ia?'':'none';
   const panBtn = $('dlb-pan');
   if(panBtn) panBtn.innerHTML = ra ? '&#11015; Region Dataset' : '&#11015; PAN India';
   if(USER?.isViewOnly||USER?.isGlobalViewer){$('upload-btn').style.display='none';$('sbtn').style.display='none';if(topUpload)topUpload.style.display='none';}else{$('sbtn').style.display='';}
@@ -1803,9 +1827,11 @@ function closeAP(){$('ap-modal').classList.add('hide');}
 async function openCRModal(){
   setHTML('cr-pane-1','<div class="emp"><div class="emp-i">⏳</div>Loading…</div>');
   setHTML('cr-pane-2','<div class="emp"><div class="emp-i">⏳</div>Loading…</div>');
-  // Show admin upload bar only for admins
+  // Show admin upload bar + unvalidated CN button only for admins
   const adminBar=$('cr-admin-bar');
   if(adminBar) adminBar.style.display=USER?.isAdmin?'flex':'none';
+  const unvBtn=$('cn-unvalidated-btn');
+  if(unvBtn) unvBtn.style.display=USER?.isAdmin?'':'none';
   $('cr-modal').classList.remove('hide');
   const eml=encodeURIComponent(USER?.email||'');const cq=_cq();
   const render=(rows,emptyMsg)=>{
@@ -1960,19 +1986,99 @@ async function handleCNClosureUpload(inp){
     }).then(r=>r.json());
     hideBgUpload();
     if(res.success){
-      let msg=res.saved+' orders archived to "'+_cnClosureType+'" tab';
-      if(res.srnSwept)msg+=' · '+res.srnSwept+' SRN-Closed also removed';
-      if(res.failed)msg+=' · '+res.failed+' IDs not found';
-      toast(msg,'green');
+      _showCNResult(res,_cnClosureType);
       localStorage.removeItem(LC_KEY);
       setTimeout(()=>{loadSummary();},1500);
       if(!$('cr-modal').classList.contains('hide'))openCRModal();
-      if(res.sheetUrl)console.log('Archive sheet:',res.sheetUrl);
     } else {
       toast(res.error||'Upload failed','red');
     }
   }catch(e){hideBgUpload();toast('Network error: '+e.message,'red');}
   inp.value='';
+}
+
+/* CN closure result modal — 3-part breakdown */
+let _cnLastAutoSweptIds=[];
+function _showCNResult(res,closureType){
+  $('cn-result-title','Upload Complete · '+closureType);
+  const rows=[];
+  // Row 1: Matched + archived
+  rows.push(`<div class="cr-row">
+    <div class="cr-icon" style="background:var(--greenl);color:var(--green);">✓</div>
+    <div class="cr-info">
+      <div class="cr-label">Matched &amp; Removed from Dashboard</div>
+      <div class="cr-val" style="color:var(--green);">${res.saved}</div>
+      <div class="cr-sub">Archived to "${closureType}" tab in ORDERS_BACKUP_RTO</div>
+    </div>
+  </div>`);
+  // Row 2: Not found in DB
+  rows.push(`<div class="cr-row">
+    <div class="cr-icon" style="background:${res.failed?'var(--amberl)':'var(--surf2)'};color:${res.failed?'var(--amber)':'var(--t3)'};">${res.failed?'⚠':'—'}</div>
+    <div class="cr-info">
+      <div class="cr-label">IDs in File — Not Found in Database</div>
+      <div class="cr-val" style="color:${res.failed?'var(--amber)':'var(--t3)'};">${res.failed}</div>
+      <div class="cr-sub">${res.failed?'These order IDs were in the uploaded file but not in active RTO Data':'All uploaded IDs found in database'}</div>
+      ${res.failed&&res.notFound?.length?`<button class="cr-dl" onclick="_dlIdList(window._cnNotFoundIds,'not_found_ids')">&#11015; Download not-found IDs</button>`:''}
+    </div>
+  </div>`);
+  // Row 3: CN Received in DB but NOT in upload file
+  const autoCount=res.cnAutoSwept||0;
+  rows.push(`<div class="cr-row">
+    <div class="cr-icon" style="background:${autoCount?'var(--purplel)':'var(--surf2)'};color:${autoCount?'var(--purple)':'var(--t3)'};">${autoCount?'⟳':'—'}</div>
+    <div class="cr-info">
+      <div class="cr-label">CN Received in System — Not Validated via Upload</div>
+      <div class="cr-val" style="color:${autoCount?'var(--purple)':'var(--t3)'};">${autoCount}</div>
+      <div class="cr-sub">${autoCount?'These had "CN Received" action/update in RTO Data but were not in your uploaded file — auto-swept':'No unvalidated CN Received orders found'}</div>
+      ${autoCount?`<button class="cr-dl" onclick="_dlIdList(window._cnLastAutoSweptIds,'cn_auto_swept_ids')">&#11015; Download auto-swept IDs</button>`:''}
+    </div>
+  </div>`);
+  // SRN closed (informational, combined with cnAutoSwept in srnSwept)
+  const srnOnly=(res.srnSwept||0)-(autoCount||0);
+  if(srnOnly>0){
+    rows.push(`<div class="cr-row">
+      <div class="cr-icon" style="background:var(--bluel);color:var(--blue);">✓</div>
+      <div class="cr-info">
+        <div class="cr-label">SRN Closed — Auto Swept</div>
+        <div class="cr-val" style="color:var(--blue);">${srnOnly}</div>
+        <div class="cr-sub">Orders with SRN Completed/SRN Closed status removed in same pass</div>
+      </div>
+    </div>`);
+  }
+  window._cnNotFoundIds=res.notFound||[];
+  window._cnLastAutoSweptIds=res.cnAutoSweptIds||[];
+  setHTML('cn-result-body',rows.join(''));
+  const lnk=$('cn-result-sheet-link');
+  if(res.sheetUrl){lnk.href=res.sheetUrl;lnk.style.display='';}else{lnk.style.display='none';}
+  $('cn-result-modal').classList.remove('hide');
+}
+
+/* Download a plain list of order IDs as a one-column Excel */
+function _dlIdList(ids,filename){
+  if(!ids||!ids.length){toast('No IDs to download','amber');return;}
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.aoa_to_sheet([['Order ID'],...ids.map(id=>[id])]);
+  XLSX.utils.book_append_sheet(wb,ws,'Orders');
+  XLSX.writeFile(wb,(filename||'ids')+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
+}
+
+/* Always-visible admin button: download orders currently in dashboard with CN Received action */
+function downloadUnvalidatedCN(){
+  if(!ORDERS||!ORDERS.length){toast('No orders loaded','amber');return;}
+  const unvalidated=ORDERS.filter(o=>{
+    const upd=String(o.update||'').trim().toLowerCase();
+    const act=String(o.action||'').trim().toLowerCase();
+    return upd==='cn received'||(act==='cn received'&&!upd);
+  });
+  if(!unvalidated.length){toast('No unvalidated CN Received orders in dashboard','green');return;}
+  // Build Excel with key columns
+  const cols=['orderId','city','store','action','update','srnStatus','ageing','partner'];
+  const hdr=cols.map(c=>c.charAt(0).toUpperCase()+c.slice(1));
+  const rows=unvalidated.map(o=>cols.map(c=>o[c]||''));
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.aoa_to_sheet([hdr,...rows]);
+  XLSX.utils.book_append_sheet(wb,ws,'Unvalidated CN');
+  XLSX.writeFile(wb,'unvalidated_cn_received_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  toast(unvalidated.length+' unvalidated CN Received orders downloaded','blue');
 }
 
 async function handleLossRecovery(inp){
