@@ -614,7 +614,7 @@ td{padding:12px 14px;color:var(--t1);vertical-align:middle;white-space:nowrap;}
         <div class="kpi ag"><div class="ki">&#9989;</div><div class="kl">SRN Completed</div><div class="kv" id="k-gr">&mdash;</div><div class="ks" id="k-grs">Visible 24h then removed</div></div>
         <div class="kpi pu click" onclick="openCRModal()"><div class="ki">&#128203;</div><div class="kl">Closure Remarks</div><div class="kv" id="k-cr">&mdash;</div><div class="ks" id="k-crs">Awaiting SRN closure</div><div class="kh">Click to view breakdown</div></div>
         <div class="kpi aa"><div class="ki">&#9888;</div><div class="kl">Action Pending</div><div class="kv" id="k-ap">&mdash;</div><div class="ks" id="k-aps">Needs immediate update</div></div>
-        <div class="kpi ap click" id="k-ls-card" onclick="openLossModal()"><div class="ki">&#128176;</div><div class="kl">Total Loss / Lost</div><div class="kv" id="k-ls">&mdash;</div><div class="ks" id="k-lss">Gross: &mdash;</div><div class="kh">Click to view options</div></div>
+        <div class="kpi ap click" id="k-ls-card" onclick="viewLossTrail()"><div class="ki">&#128176;</div><div class="kl">Total Loss / Lost</div><div class="kv" id="k-ls">&mdash;</div><div class="ks" id="k-lss">Gross: &mdash;</div><div class="kh">Click to view trail</div></div>
         <div class="kpi click" id="k-cr-ha-card" onclick="dlCRHighAgeing()" style="display:none;--acc:#7B1034;background:#FDF2F5;border-color:#F0C4D0;"><div class="ki" style="background:#F7D6E0;">&#9201;</div><div class="kl" style="color:#7B1034;">SRN Pending &gt;10 Days</div><div class="kv" id="k-cr-ha" style="color:#7B1034;font-weight:900;">&mdash;</div><div class="ks" id="k-cr-ha-sub" style="color:#9B3050;font-weight:700;">Needs escalation</div><div class="kh" style="color:#9B3050;">Click to download report</div></div>
       </div>
     </div>
@@ -905,8 +905,9 @@ function rdKPI(k){
   // lossTotal = active orders only (resolved ones already removed from sheet = this IS the net exposure)
   const _lossGross=k.lossTotal||0;
   const _lossCard=document.getElementById('k-ls-card');
-  if(!_lossGross){if(_lossCard)_lossCard.style.display='none';}
-  else{if(_lossCard)_lossCard.style.display='';$('k-ls',fmtN(_lossGross));$('k-lss',_lossGross+' active loss orders');}
+  if(_lossCard)_lossCard.style.display='';
+  if(_lossGross){$('k-ls',fmtN(_lossGross));$('k-lss',_lossGross+' active loss orders');}
+  else{$('k-ls','₹0');$('k-lss','No active loss orders');}
   $('gapc',_apN);
   const crHACount=k.crHighAgeing||0;const crLACount=k.crLowAgeing||0;const crWHRTTotal=crHACount+crLACount;
   const crHACard=$('k-cr-ha-card');if(crHACard)crHACard.style.display=(crWHRTTotal>0||(k.srnPendingCR||0)>0)?'':'none';
@@ -1949,6 +1950,75 @@ async function openLossModal(){
 }
 function closeLossModal(){$('loss-modal').classList.add('hide');}
 
+async function viewLossTrail(){
+  showOv('Loading loss trail…','Fetching orders from backup sheet');
+  try{
+    const ep=API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq();
+    const [dMain,dRec]=await Promise.all([
+      fetch(ep).then(r=>r.json()).catch(()=>null),
+      fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered'+_cq()).then(r=>r.json()).catch(()=>null)
+    ]);
+    hideOv();
+    const orders=(dMain&&dMain.success?dMain.orders||[]:[]);
+    const recovered=(dRec&&dRec.success?dRec.orders||[]:[]);
+    // Merge: active loss + recovered (CN received)
+    const allOrders=[
+      ...orders.map(o=>({...o,_type:'active'})),
+      ...recovered.map(o=>({...o,_type:'cn_recd'}))
+    ];
+    const totalGMV=allOrders.reduce((s,o)=>s+(o.gmv||0),0);
+    const totalCN=recovered.reduce((s,o)=>s+(o.recoveredAmount||0),0);
+    const netExposure=orders.reduce((s,o)=>s+(o.gmv||0),0);
+    const fN=v=>v>0?'₹'+Number(v).toLocaleString('en-IN'):'—';
+    const rows=allOrders.map((o,i)=>`<tr style="background:${i%2===0?'#fff':'#f9fafb'};">
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#1e3a5f;font-family:monospace;font-size:13px;">${o.orderId||'—'}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;color:#374151;font-size:13px;">${o.city||'—'}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#374151;text-align:right;font-size:13px;">${fN(o.gmv||0)}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;text-align:right;font-size:13px;${o._type==='cn_recd'?'color:#15803d;font-weight:700;':'color:#9ca3af;'}">${o._type==='cn_recd'?fN(o.recoveredAmount||0):'—'}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;text-align:center;">
+        <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700;${o._type==='cn_recd'?'background:#dcfce7;color:#15803d;':'background:#fef2f2;color:#dc2626;'}">${o._type==='cn_recd'?'CN Received':'Active Loss'}</span>
+      </td>
+    </tr>`).join('');
+    const html=`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loss Trail — RTO Dashboard</title>
+    <style>*{box-sizing:border-box;margin:0;padding:0;}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f6fb;color:#1e3a5f;}
+    .header{background:linear-gradient(135deg,#1e3a5f 0%,#2d5a8e 100%);color:#fff;padding:20px 32px;display:flex;align-items:center;gap:16px;}
+    .header h1{font-size:20px;font-weight:800;letter-spacing:-0.3px;}
+    .header .sub{font-size:13px;opacity:0.75;margin-top:3px;}
+    .summary{display:flex;gap:16px;padding:20px 32px;flex-wrap:wrap;}
+    .s-card{background:#fff;border-radius:12px;padding:16px 20px;min-width:160px;box-shadow:0 1px 4px rgba(0,0,0,0.07);border-left:4px solid #e5e7eb;}
+    .s-card.red{border-left-color:#dc2626;}.s-card.green{border-left-color:#15803d;}.s-card.blue{border-left-color:#1e3a5f;}
+    .s-label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#9ca3af;margin-bottom:6px;}
+    .s-val{font-size:22px;font-weight:800;color:#1e3a5f;}
+    .s-card.red .s-val{color:#dc2626;}.s-card.green .s-val{color:#15803d;}
+    .table-wrap{margin:0 32px 32px;background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,0.07);overflow:hidden;}
+    table{width:100%;border-collapse:collapse;}
+    thead tr{background:#1e3a5f;}
+    thead th{padding:12px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:rgba(255,255,255,0.75);}
+    thead th:nth-child(3),thead th:nth-child(4){text-align:right;}thead th:nth-child(5){text-align:center;}
+    tfoot tr{background:#f8fafc;border-top:2px solid #1e3a5f;}
+    tfoot td{padding:12px 14px;font-weight:800;font-size:13px;color:#1e3a5f;}
+    tfoot td:nth-child(3),tfoot td:nth-child(4){text-align:right;}
+    .ts{font-size:11px;color:#9ca3af;padding:16px 32px 0;}
+    </style></head><body>
+    <div class="header"><div>&#128176;</div><div><div class="h1" style="font-size:20px;font-weight:800;">Loss Trail</div><div class="sub">All Loss / Lost marked orders — Active + CN Received</div></div></div>
+    <div class="ts">Generated ${new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} · ${allOrders.length} total orders</div>
+    <div class="summary">
+      <div class="s-card red"><div class="s-label">Active Loss Exposure</div><div class="s-val">${fN(netExposure)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${orders.length} orders</div></div>
+      <div class="s-card green"><div class="s-label">CN Received (Recovery)</div><div class="s-val">${fN(totalCN)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${recovered.length} orders</div></div>
+      <div class="s-card blue"><div class="s-label">Total GMV (All)</div><div class="s-val">${fN(totalGMV)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${allOrders.length} orders</div></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Order ID</th><th>City</th><th>GMV</th><th>Recovered (CN)</th><th>Status</th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="5" style="padding:24px;text-align:center;color:#9ca3af;">No orders found</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="2" style="color:#9ca3af;font-size:12px;">TOTAL (${allOrders.length} orders)</td><td style="text-align:right;">${fN(totalGMV)}</td><td style="text-align:right;color:#15803d;">${fN(totalCN)}</td><td></td></tr></tfoot>
+    </table></div>
+    </body></html>`;
+    const blob=new Blob([html],{type:'text/html'});
+    const url=URL.createObjectURL(blob);
+    window.open(url,'_blank');
+  }catch(e){hideOv();toast('Failed to load trail: '+e.message,'red');}
+}
+
 async function viewRecoveredOrders(){
   if(!USER?.isAdmin&&!isRA())return;
   setHTML('loss-modal-body','<div class="emp"><div class="emp-i">⏳</div>Loading recovered orders…</div>');
@@ -2004,7 +2074,59 @@ function _showCNUploadResult(p){
 }
 
 /* ── Restore a CN Received order back to main Loss sheet ──────────────────── */
-// GAS: Paste this function into your Apps Script and register it in doPost:
+// ============================================================
+// GAS BACKEND CODE — Copy everything below into Apps Script
+// ============================================================
+//
+// 1. getLossOrders — supports view=recovered for CN received trail
+//    Register in doGet:
+//    case 'getLossOrders': return ContentService.createTextOutput(JSON.stringify(getLossOrders(e.parameter))).setMimeType(ContentService.MimeType.JSON);
+//
+// function getLossOrders(params) {
+//   const view = params.view || 'active';
+//   const ss = SpreadsheetApp.getActiveSpreadsheet();
+//
+//   if (view === 'recovered') {
+//     // Returns CN received (recovered) orders from LOSS_CN_RECD sheet
+//     const sheet = ss.getSheetByName('LOSS_CN_RECD'); // <-- adjust sheet name
+//     if (!sheet) return { success: false, error: 'CN sheet not found' };
+//     const data = sheet.getDataRange().getValues();
+//     if (data.length < 2) return { success: true, orders: [] };
+//     const hdr = data[0].map(h => String(h).toLowerCase().trim());
+//     const idx = k => hdr.indexOf(k);
+//     const orders = data.slice(1).map(r => ({
+//       orderId:        String(r[idx('orderid')]   || '').trim(),
+//       city:           String(r[idx('city')]       || '').trim(),
+//       gmv:            Number(r[idx('gmv')]        || 0),
+//       recoveredAmount:Number(r[idx('recoveredamount')] || r[idx('cnamount')] || 0),
+//       recoveryRef:    String(r[idx('recoveryref')] || r[idx('cnref')] || '').trim(),
+//       recoveryStatus: 'Recovered',
+//       uploadedAt:     String(r[idx('uploadedat')] || '').trim()
+//     })).filter(o => o.orderId);
+//     return { success: true, orders };
+//   }
+//
+//   // Default: active loss orders from LOSS_ORDERS sheet
+//   const sheet = ss.getSheetByName('LOSS_ORDERS'); // <-- adjust sheet name
+//   if (!sheet) return { success: false, error: 'Loss sheet not found' };
+//   const data = sheet.getDataRange().getValues();
+//   if (data.length < 2) return { success: true, orders: [], lossTotal: 0 };
+//   const hdr = data[0].map(h => String(h).toLowerCase().trim());
+//   const idx = k => hdr.indexOf(k);
+//   const orders = data.slice(1).map(r => ({
+//     orderId:       String(r[idx('orderid')]    || '').trim(),
+//     city:          String(r[idx('city')]        || '').trim(),
+//     gmv:           Number(r[idx('gmv')]         || 0),
+//     currentAction: String(r[idx('currentaction')] || '').trim(),
+//     recoveryStatus:String(r[idx('recoverystatus')] || 'Pending').trim(),
+//     recoveredAmount:Number(r[idx('recoveredamount')] || 0)
+//   })).filter(o => o.orderId);
+//   const lossTotal = orders.reduce((s, o) => s + (o.gmv || 0), 0);
+//   return { success: true, orders, lossTotal };
+// }
+//
+// ============================================================
+// 2. restoreRecovery — register in doPost:
 // case 'restoreRecovery': return ContentService.createTextOutput(JSON.stringify(restoreRecovery(JSON.parse(e.postData.contents)))).setMimeType(ContentService.MimeType.JSON);
 //
 // function restoreRecovery(data) {
@@ -2188,7 +2310,7 @@ async function generateReport(){
     try{
       const [res2, resCN] = await Promise.all([
         fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq()),
-        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered'+_cq())
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered')
       ]);
       const ld=await res2.json();
       if(ld&&ld.success&&ld.lossTotal!==undefined){
@@ -2196,9 +2318,10 @@ async function generateReport(){
         lossNet=(ld.lossNetAmount>0&&ld.lossNetAmount<=lossGross)?ld.lossNetAmount:lossGross;
       }
       const cnData=await resCN.json();
-      const cnOrders=cnData.orders||[];
-      cnRecdCount=cnOrders.length;
-      cnRecdAmt=cnOrders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
+      if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
+        cnRecdCount=cnData.orders.length;
+        cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
+      }
     }catch(e){}
 
     const now=new Date();
