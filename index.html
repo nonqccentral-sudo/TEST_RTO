@@ -824,12 +824,16 @@ function loadSummary(){
       else if(od){toast(od.error||'Failed to load orders','red');}
     }).catch(e=>{hideOv();toast('Load error: '+e.message,'red');});
   } else {
-    // Sequential for admin/region admin (they need summary cities list first)
-    fetch(sumEp).then(r=>r.json()).then(sd=>{
-      hideOv();if(!sd||!sd.success){toast('Failed to load summary','amber');return;}
-      SUM=sd;TRD=sd.trend||[];
-      localStorage.setItem(LC_KEY,JSON.stringify({data:sd,ts:Date.now()}));
-      _renderSummary(sd);loadOrders();
+    // PERF: admin/RA also run parallel now — summary renders first (popFilters), orders fill in
+    Promise.all([
+      fetch(sumEp).then(r=>r.json()).catch(()=>null),
+      fetch(ordEp).then(r=>r.json()).catch(()=>null)
+    ]).then(([sd,od])=>{
+      hideOv();
+      if(sd&&sd.success){SUM=sd;TRD=sd.trend||[];localStorage.setItem(LC_KEY,JSON.stringify({data:sd,ts:Date.now()}));_renderSummary(sd);}
+      else{toast('Failed to load summary','amber');}
+      if(od&&od.success){ORDERS_LOADING=false;$('tload').style.display='none';_renderOrders(od);}
+      else if(od){toast(od.error||'Failed to load orders','red');}
     }).catch(e=>{hideOv();toast('Load error: '+e.message,'red');});
   }
 }
@@ -1948,7 +1952,7 @@ async function handleCNClosureUpload(inp){
       if(res.failed)msg+=' · '+res.failed+' IDs not found';
       toast(msg,'green');
       localStorage.removeItem(LC_KEY);
-      setTimeout(()=>{loadSummary();loadOrders();},1500);
+      setTimeout(()=>{loadSummary();},1500);  // loadSummary calls loadOrders internally
       if(!$('cr-modal').classList.contains('hide'))openCRModal();
       if(res.sheetUrl)console.log('Archive sheet:',res.sheetUrl);
     } else {
