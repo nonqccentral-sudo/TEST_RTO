@@ -1619,7 +1619,12 @@ async function saveUploadChanges(){
   const valid=_uplBatch.results.filter(r=>r.valid&&!r.noChange);
   if(!valid.length){toast('No changes to save','amber');return;}
   const changeMap={};valid.forEach(r=>{if(r.resolved)changeMap[r.orderId]=r.resolved;});
-  const allChanges=valid.map(r=>({orderId:r.orderId,...(r.resolved||{})}));
+  // Dedup by orderId — same order appearing twice in upload file should only save once
+  const _seenIds=new Set();
+  const allChanges=valid.reduce((acc,r)=>{
+    if(!_seenIds.has(r.orderId)){_seenIds.add(r.orderId);acc.push({orderId:r.orderId,...(r.resolved||{})});}
+    return acc;
+  },[]);
   const allResults=[];
 
   // ── Chunked save with non-blocking progress chip ─────────────────
@@ -1939,10 +1944,88 @@ async function viewRecoveredOrders(){
     const d=await fetch(ep).then(r=>r.json());
     if(!d||!d.success){setHTML('loss-modal-body','<div class="emp">Failed.</div>');return;}
     const orders=d.orders||[];$('loss-modal-count','('+orders.length+' recovered)');
-    setHTML('loss-modal-body',`<div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:var(--green);">${orders.length} orders · Recovered: ${fmtN(orders.reduce((s,o)=>s+(o.recoveredAmount||0),0))}</div>`+(orders.length?orders.map(o=>`<div class="mor" style="cursor:default;"><div class="mor-id">${o.orderId}</div><div class="mor-meta">${o.city} · GMV: ${fmtN(o.gmv||0)} · Recovered: ${fmtN(o.recoveredAmount||0)}${o.recoveryRef?' · Ref: '+o.recoveryRef:''}</div><div class="mor-age" style="background:var(--greenl);color:var(--green);border-color:#A7F3D0;">✓ Done</div></div>`).join(''):'<div class="emp">No recovered orders yet.</div>'));
+    const canRestore=USER?.isAdmin||isRA();
+    setHTML('loss-modal-body',`<div style="padding:10px 14px 6px;font-size:12px;font-weight:700;color:var(--green);">${orders.length} orders · Recovered: ${fmtN(orders.reduce((s,o)=>s+(o.recoveredAmount||0),0))}${canRestore?'<span style="margin-left:12px;font-size:11px;font-weight:500;color:var(--t2);">↩ = Restore to Loss sheet</span>':''}</div>`+(orders.length?orders.map(o=>`<div class="mor" style="cursor:default;"><div class="mor-id">${o.orderId}</div><div class="mor-meta">${o.city} · GMV: ${fmtN(o.gmv||0)} · Recovered: ${fmtN(o.recoveredAmount||0)}${o.recoveryRef?' · Ref: '+o.recoveryRef:''}</div><div style="display:flex;align-items:center;gap:6px;"><div class="mor-age" style="background:var(--greenl);color:var(--green);border-color:#A7F3D0;">✓ Done</div>${canRestore?`<button onclick="restoreRecoveryOrder('${o.orderId}')" style="padding:3px 9px;border-radius:5px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;" title="Restore to Loss sheet">↩</button>`:''}
+</div></div>`).join(''):'<div class="emp">No recovered orders yet.</div>'));
   }catch(e){setHTML('loss-modal-body','<div class="emp">Error: '+e.message+'</div>');}
 }
 function openLossRecoveryUpload(){$('loss-recovery-file').click();}
+
+/* ── CN Upload Result Popup ───────────────────────────────────────────────── */
+function _showCNUploadResult(p){
+  const {saved=0,failed=0,dupes=0,totalInFile=0,amount=0,freshCount=0}=p;
+  const old=document.getElementById('_cn_res_ov');if(old)old.remove();
+  const ov=document.createElement('div');
+  ov.id='_cn_res_ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;display:flex;align-items:center;justify-content:center;';
+  const closeAndRefresh=`document.getElementById('_cn_res_ov').remove();openLossModal();`;
+  ov.innerHTML=`<div style="background:var(--surf);border-radius:16px;padding:28px 30px;min-width:360px;max-width:460px;width:92%;box-shadow:0 8px 40px rgba(0,0,0,0.25);font-family:inherit;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+      <div style="font-size:17px;font-weight:800;color:var(--text);">CN Recovery Upload</div>
+      <button onclick="${closeAndRefresh}" style="border:none;background:var(--surf2);cursor:pointer;font-size:17px;line-height:1;padding:4px 10px;border-radius:7px;color:var(--t2);">✕</button>
+    </div>
+    ${saved>0?`<div style="background:#f0fdf4;border:1.5px solid #bbf7d0;border-radius:10px;padding:14px 16px;margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:700;color:#15803d;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px;">✅ Recovered &amp; Removed from Dashboard</div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;">
+        <span style="font-size:22px;font-weight:800;color:#15803d;">${saved} order${saved>1?'s':''}</span>
+        <span style="font-size:16px;font-weight:700;color:#15803d;">${fmtN(amount)}</span>
+      </div>
+    </div>`:''}
+    ${failed>0?`<div style="background:#fef2f2;border:1.5px solid #fecaca;border-radius:10px;padding:14px 16px;margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:700;color:#dc2626;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">❌ Not Found / Mismatch</div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;">
+        <span style="font-size:18px;font-weight:700;color:#dc2626;">${failed} order${failed>1?'s':''}</span>
+        <span style="font-size:12px;color:#b91c1c;">Not in Loss sheet or already actioned</span>
+      </div>
+    </div>`:''}
+    ${dupes>0?`<div style="background:#fffbeb;border:1.5px solid #fde68a;border-radius:10px;padding:14px 16px;margin-bottom:10px;">
+      <div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px;">🔁 Already Uploaded (Skipped)</div>
+      <div style="font-size:18px;font-weight:700;color:#92400e;">${dupes} duplicate${dupes>1?'s':''}</div>
+    </div>`:''}
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--t2);padding:4px 2px 2px;border-top:1px solid var(--border);margin-top:4px;">
+      <span>Total rows in file</span><span style="font-weight:700;color:var(--text);">${totalInFile}</span>
+    </div>
+    <button onclick="${closeAndRefresh}" style="margin-top:18px;width:100%;padding:12px;border-radius:9px;background:var(--green);color:#fff;border:none;font-size:14px;font-weight:700;cursor:pointer;">✓ View Updated Dashboard</button>
+  </div>`;
+  document.body.appendChild(ov);
+}
+
+/* ── Restore a CN Received order back to main Loss sheet ──────────────────── */
+// GAS: Paste this function into your Apps Script and register it in doPost:
+// case 'restoreRecovery': return ContentService.createTextOutput(JSON.stringify(restoreRecovery(JSON.parse(e.postData.contents)))).setMimeType(ContentService.MimeType.JSON);
+//
+// function restoreRecovery(data) {
+//   const orderId = String(data.orderId || '').trim();
+//   const ss = SpreadsheetApp.getActiveSpreadsheet();
+//   const cnSheet = ss.getSheetByName('LOSS_CN_RECD'); // <-- adjust sheet name
+//   const lossSheet = ss.getSheetByName('LOSS_ORDERS'); // <-- adjust sheet name
+//   if (!orderId) return { success: false, error: 'No orderId' };
+//   const cnData = cnSheet.getDataRange().getValues();
+//   const hdr = cnData[0].map(h => String(h).toLowerCase().trim());
+//   const oidx = hdr.indexOf('orderid');
+//   const rowIdx = cnData.findIndex((r, i) => i > 0 && String(r[oidx]).trim() === orderId);
+//   if (rowIdx < 0) return { success: false, error: 'Order not found in CN records' };
+//   cnSheet.deleteRow(rowIdx + 1); // +1 because Sheets rows are 1-indexed
+//   // Optionally: update recoveryStatus in lossSheet back to 'Pending'
+//   const lossData = lossSheet.getDataRange().getValues();
+//   const lHdr = lossData[0].map(h => String(h).toLowerCase().trim());
+//   const lOidx = lHdr.indexOf('orderid'); const lStatIdx = lHdr.indexOf('recoverystatus');
+//   const lRow = lossData.findIndex((r, i) => i > 0 && String(r[lOidx]).trim() === orderId);
+//   if (lRow > 0 && lStatIdx >= 0) lossSheet.getRange(lRow + 1, lStatIdx + 1).setValue('Pending');
+//   return { success: true, orderId };
+// }
+async function restoreRecoveryOrder(orderId){
+  if(!USER?.isAdmin&&!isRA())return;
+  if(!confirm('Restore order '+orderId+' back to Loss sheet?\n\nThis will undo the CN recovery upload for this order and add it back to active loss orders.'))return;
+  showOv('Restoring…','Moving '+orderId+' back to Loss sheet');
+  try{
+    const res=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},
+      body:JSON.stringify({action:'restoreRecovery',email:USER?.email||'',orderId})}).then(r=>r.json());
+    hideOv();
+    if(res.success){toast('Order '+orderId+' restored to Loss sheet','green');viewRecoveredOrders();}
+    else{toast(res.error||'Restore failed — check if GAS restoreRecovery function is deployed','red');}
+  }catch(e){hideOv();toast('Network error: '+e.message,'red');}
+}
 
 /* ── CN / COD Collected closure upload (admin-only) ─────────────────────── */
 let _cnClosureType='CN Received';
@@ -2098,11 +2181,9 @@ async function generateReport(){
         lossNet=ld.lossNetAmount||0;
       }
       const cnData=await resCN.json();
-      if(cnData&&cnData.success){
-        const cnOrders=cnData.orders||[];
-        cnRecdCount=cnOrders.length;
-        cnRecdAmt=cnOrders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
-      }
+      const cnOrders=cnData.orders||[];
+      cnRecdCount=cnOrders.length;
+      cnRecdAmt=cnOrders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
     }catch(e){}
 
     const now=new Date();
@@ -2352,12 +2433,37 @@ async function handleLossRecovery(inp){
   const missingRef=recoveryRows.filter(r=>!r.recoveryRef);
   if(missingAmt.length){toast('Amount Recovered missing or zero in '+missingAmt.length+' row(s)','red');inp.value='';return;}
   if(missingRef.length){toast('Ref Number missing in '+missingRef.length+' row(s)','red');inp.value='';return;}
-  showOv('Uploading recovery data…','Saving to backend');
+  // ── Dedup: fetch already-uploaded orderIds before saving ──
+  showOv('Checking for duplicates…','Fetching existing records');
+  let alreadyIds=new Set();
   try{
-    const res=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action:'lossRecoveryUpload',email:USER?.email||'',rows:recoveryRows})}).then(r=>r.json());
+    const ex=await fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered'+_cq()).then(r=>r.json());
+    (ex.orders||[]).forEach(o=>{if(o.orderId)alreadyIds.add(String(o.orderId).trim());});
+  }catch(e){}
+  const dupes=recoveryRows.filter(r=>alreadyIds.has(r.orderId));
+  const fresh=recoveryRows.filter(r=>!alreadyIds.has(r.orderId));
+  if(dupes.length&&!fresh.length){
+    hideOv();toast('All '+dupes.length+' orders already uploaded — no new records to save','amber');inp.value='';return;
+  }
+  if(dupes.length){
+    toast(dupes.length+' duplicate(s) skipped: '+dupes.slice(0,3).map(r=>r.orderId).join(', ')+(dupes.length>3?' …':''),'amber');
+  }
+  const freshAmt=fresh.reduce((s,r)=>s+(r.recoveredAmount||0),0);
+  showOv('Uploading recovery data…','Saving '+fresh.length+' new records');
+  try{
+    const res=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({action:'lossRecoveryUpload',email:USER?.email||'',rows:fresh})}).then(r=>r.json());
     hideOv();
-    if(res.success){toast(res.saved+' recovery records saved'+(res.failed?' · '+res.failed+' failed':''),'green');localStorage.removeItem(LC_KEY);openLossModal();}
-    else{toast(res.error||'Upload failed','red');}
+    if(res.success){
+      localStorage.removeItem(LC_KEY);
+      _showCNUploadResult({
+        saved:res.saved||0,
+        failed:res.failed||(fresh.length-(res.saved||0)),
+        dupes:dupes.length,
+        totalInFile:recoveryRows.length,
+        amount:freshAmt,
+        freshCount:fresh.length
+      });
+    }else{toast(res.error||'Upload failed','red');}
   }catch(e){hideOv();toast('Network error: '+e.message,'red');}
   inp.value='';
 }
