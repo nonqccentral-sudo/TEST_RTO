@@ -7,9 +7,9 @@
 <meta http-equiv="Pragma" content="no-cache"/>
 <meta http-equiv="Expires" content="0"/>
 <title>RTO Operations Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
 <style>
 :root{
   --bg:#F1F4F9;--surface:#fff;--surf2:#F5F7FA;--surf3:#E8ECF2;
@@ -902,10 +902,11 @@ function rdKPI(k){
   $('k-cr',(_crPctRaw>0&&_crPctRaw<0.1?_crPctRaw.toFixed(2):_crPctRaw.toFixed(1))+'%');
   $('k-crs','('+_crN+' total) · '+(k.srnPendingCR||0)+' SRN pending · '+fmtN(k.crAmt||0));
   $('k-ap',parseFloat((_apN/_base*100).toFixed(1))+'%');$('k-aps','('+_apN+' orders) · '+fmtN(k.apAmt||0));
-  const _lossNet=(k.lossNetAmount!=null)?k.lossNetAmount:(k.lossTotal||0);
+  // lossTotal = active orders only (resolved ones already removed from sheet = this IS the net exposure)
+  const _lossGross=k.lossTotal||0;
   const _lossCard=document.getElementById('k-ls-card');
-  if(!_lossNet&&!(k.lossTotal)){if(_lossCard)_lossCard.style.display='none';}
-  else{if(_lossCard)_lossCard.style.display='';$('k-ls',fmtN(_lossNet));$('k-lss','Gross: '+fmtN(k.lossTotal||0));}
+  if(!_lossGross){if(_lossCard)_lossCard.style.display='none';}
+  else{if(_lossCard)_lossCard.style.display='';$('k-ls',fmtN(_lossGross));$('k-lss',_lossGross+' active loss orders');}
   $('gapc',_apN);
   const crHACount=k.crHighAgeing||0;const crLACount=k.crLowAgeing||0;const crWHRTTotal=crHACount+crLACount;
   const crHACard=$('k-cr-ha-card');if(crHACard)crHACard.style.display=(crWHRTTotal>0||(k.srnPendingCR||0)>0)?'':'none';
@@ -1046,13 +1047,23 @@ function apF(){
   const fKey=_filterCacheKey();
   try{const raw=localStorage.getItem(fKey);if(raw){const{data,ts}=JSON.parse(raw);if(Date.now()-ts<LC_TTL&&data&&data.success){SUM=data;TRD=data.trend||[];if(data.allActions&&data.allActions.length){ALL_ACTIONS=data.allActions;popFilters();}rdKPI(data.kpi||{});rdAgeing(data.kpi||{});rdCityCards(data.homepageCards||[]);rdChartsKPI(data.kpi||{});loadOrders();return;}}}catch(e){}
   showFSpin();showOv('Applying filters…','Recalculating KPIs');
-  const sumEp=API+'?action=getSummary&email='+encodeURIComponent(USER?.email||'')+_cq()+'&'+_fp();
-  fetch(sumEp).then(r=>r.json()).then(p=>{
-    hideFSpin();if(!p||!p.success){hideOv();toast((p&&p.error)||'Filter failed','red');return;}
-    SUM=p;TRD=p.trend||[];
-    try{localStorage.setItem(fKey,JSON.stringify({data:p,ts:Date.now()}));}catch(e){}
-    if(p.allActions&&p.allActions.length){ALL_ACTIONS=p.allActions;popFilters();}
-    rdKPI(p.kpi||{});rdAgeing(p.kpi||{});rdCityCards(p.homepageCards||[]);rdChartsKPI(p.kpi||{});loadOrders();
+  const _fq=_cq()+'&'+_fp();
+  const sumEp=API+'?action=getSummary&email='+encodeURIComponent(USER?.email||'')+_fq;
+  const ordEp=API+'?action=getOrders&email='+encodeURIComponent(USER?.email||'')+'&page=1&ps='+PAGE_SZ+_fq+(SCITY?'&pivot=1':'');
+  Promise.all([
+    fetch(sumEp).then(r=>r.json()).catch(()=>null),
+    fetch(ordEp).then(r=>r.json()).catch(()=>null)
+  ]).then(([p,od])=>{
+    hideFSpin();hideOv();
+    if(!p||!p.success){toast((p&&p.error)||'Filter failed','red');}
+    else{
+      SUM=p;TRD=p.trend||[];
+      try{localStorage.setItem(fKey,JSON.stringify({data:p,ts:Date.now()}));}catch(e){}
+      if(p.allActions&&p.allActions.length){ALL_ACTIONS=p.allActions;popFilters();}
+      rdKPI(p.kpi||{});rdAgeing(p.kpi||{});rdCityCards(p.homepageCards||[]);rdChartsKPI(p.kpi||{});
+    }
+    if(od&&od.success){ORDERS_LOADING=false;$('tload').style.display='none';_renderOrders(od);}
+    else if(od){toast(od.error||'Failed to load orders','red');}
   }).catch(e=>{hideFSpin();hideOv();toast('Filter failed: '+e.message,'red');});
 }
 function rstF(){
@@ -1134,6 +1145,7 @@ function rdRows(){
   const tb=$('tbody');tb.innerHTML='';
   if(!ORDERS.length){$('temp').style.display='block';return;}
   $('temp').style.display='none';
+  const _rows=[];
   ORDERS.forEach(o=>{
     // Check permission against each order's mapped city to avoid a global city mismatch.
     const canE=USER?.isAdmin?true:canEdit(o.city||SCITY||USER?.city||'');
@@ -1212,7 +1224,7 @@ function rdRows(){
     const emailSubjHtml='';
 
 
-    tb.insertAdjacentHTML('beforeend',`<tr class="${cl}">
+    _rows.push(`<tr class="${cl}">
       <td class="td-id">${o.orderId}${o.actionMismatch?'<br><span class="b ba" style="background:#FFF3CD;color:#856404;border-color:#FFECB5;font-size:9px">⚠ MISMATCH</span>':''}${o.actionPending&&!isChg&&!o.actionMismatch?'<br><span class="b br flash">Action Pending</span>':''}${o.isGreen?'<br><span class="b bg">✓ SRN/Closed</span>':''}</td>
       <td>${o.city||'—'}</td><td>${fmtN(o.gmv||0)}</td>
       <td><span class="b bs">${o.storeType||'—'}</span></td>
@@ -1222,6 +1234,7 @@ function rdRows(){
       <td>${actHtml}</td><td>${updHtml}${emailSubjHtml}</td>
     </tr>`);
   });
+  tb.innerHTML=_rows.join('');
 }
 
 function isRA(){return USER?.isRegionAdmin===true;}
@@ -2168,7 +2181,9 @@ async function generateReport(){
     }catch(e){}
 
     // ── 2. Loss numbers + CN Received (uploaded recovery) ──
-    let lossGross=k.lossTotal||0, lossNet=k.lossNetAmount||0;
+    let lossGross=k.lossTotal||0;
+    // same validity check as dashboard: net is valid only if 0 < net <= gross
+    let lossNet=(k.lossNetAmount>0&&k.lossNetAmount<=lossGross)?k.lossNetAmount:lossGross;
     let cnRecdCount=0, cnRecdAmt=0;
     try{
       const [res2, resCN] = await Promise.all([
@@ -2178,7 +2193,7 @@ async function generateReport(){
       const ld=await res2.json();
       if(ld&&ld.success&&ld.lossTotal!==undefined){
         lossGross=ld.lossTotal||0;
-        lossNet=ld.lossNetAmount||0;
+        lossNet=(ld.lossNetAmount>0&&ld.lossNetAmount<=lossGross)?ld.lossNetAmount:lossGross;
       }
       const cnData=await resCN.json();
       const cnOrders=cnData.orders||[];
@@ -2365,9 +2380,8 @@ async function generateReport(){
   <table>
     <thead><tr><th>Metric</th><th>Orders</th><th>Value</th></tr></thead>
     <tbody>
-      <tr><td>Gross Loss GMV (Active Loss Orders)</td><td>—</td><td class="red">${f(lossGross)}</td></tr>
-      ${cnRecdCount>0?`<tr><td style="color:#15803d;font-weight:600;">CN Received (Recovery Uploaded)</td><td style="color:#15803d;font-weight:700;">${cnRecdCount}</td><td style="color:#15803d;font-weight:700;">${f(cnRecdAmt)}</td></tr>`:''}
-      <tr style="background:#fef2f2;"><td style="font-weight:700;color:#1e3a5f;">Net Loss Exposure</td><td>—</td><td class="red" style="font-size:14px;">${f(lossNet)}</td></tr>
+      <tr style="background:#fef2f2;"><td style="font-weight:700;color:#1e3a5f;">Active Loss Exposure (GMV)</td><td style="font-weight:700;">—</td><td class="red" style="font-size:14px;font-weight:700;">${f(lossGross)}</td></tr>
+      ${cnRecdCount>0?`<tr><td style="color:#15803d;font-weight:600;">CN Received (Pending Removal)</td><td style="color:#15803d;font-weight:700;">${cnRecdCount}</td><td style="color:#15803d;font-weight:700;">−${f(cnRecdAmt)}</td></tr>`:''}
     </tbody>
   </table>`:''}
 
