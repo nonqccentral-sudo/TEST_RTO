@@ -2330,25 +2330,18 @@ async function generateReport(){
     let lossNet=(k.lossNetAmount>0&&k.lossNetAmount<=lossGross)?k.lossNetAmount:lossGross;
     let cnRecdCount=0, cnRecdAmt=0;
     try{
-      const [res2, resCN] = await Promise.all([
-        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq()),
-        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered').catch(()=>null)
+      const [ld,cnData] = await Promise.all([
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq()).then(r=>r.json()).catch(()=>null),
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered').then(r=>r.json()).catch(()=>null)
       ]);
-      const ld=await res2.json();
       if(ld&&ld.success&&ld.lossTotal!==undefined){
         lossGross=ld.lossTotal||0;
         lossNet=(ld.lossNetAmount>0&&ld.lossNetAmount<=lossGross)?ld.lossNetAmount:lossGross;
       }
-      // CN received — from validated remarks sheet only (view=recovered)
-      let _cnDebug='';
-      try{
-        const cnData=resCN?await resCN.json():null;
-        _cnDebug=JSON.stringify(cnData).slice(0,300);
-        if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
-          cnRecdCount=cnData.orders.length;
-          cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
-        }
-      }catch(e){_cnDebug='ERROR: '+e.message;}
+      if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
+        cnRecdCount=cnData.orders.length;
+        cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
+      }
     }catch(e){}
 
     const now=new Date();
@@ -2534,7 +2527,6 @@ async function generateReport(){
       ${cnRecdCount>0?`<tr><td style="color:#15803d;font-weight:600;">CN Received (Pending Removal)</td><td style="color:#15803d;font-weight:700;">${cnRecdCount}</td><td style="color:#15803d;font-weight:700;">−${f(cnRecdAmt)}</td></tr>`:''}
     </tbody>
   </table>`:''}
-  <div style="margin:4px 0 8px;padding:6px 10px;background:#fef9c3;border:1px solid #fde047;border-radius:6px;font-size:10px;font-family:monospace;color:#713f12;word-break:break-all;">[DEBUG CN] count=${cnRecdCount} amt=${cnRecdAmt} raw=${_cnDebug.replace(/`/g,"'").replace(/\$/g,'S')}</div>
 
   <div class="ftr">
     <div class="ftr-left">Generated automatically · 1mg RTO Operations Dashboard<br>Report generated: ${genTime}</div>
@@ -2544,17 +2536,12 @@ async function generateReport(){
 </div>
 </body></html>`;
 
-    // Use hidden iframe — avoids popup blocker entirely
-    const old=document.getElementById('_rpt_frame');if(old)old.remove();
-    const fr=document.createElement('iframe');
-    fr.id='_rpt_frame';
-    fr.style.cssText='position:fixed;top:-9999px;left:-9999px;width:820px;height:950px;border:none;';
-    document.body.appendChild(fr);
-    fr.contentDocument.open();fr.contentDocument.write(html);fr.contentDocument.close();
-    setTimeout(()=>{
-      try{fr.contentWindow.focus();fr.contentWindow.print();}catch(e){}
-      setTimeout(()=>{if(fr.parentNode)fr.parentNode.removeChild(fr);},3000);
-    },600);
+    // Open in new tab via Blob URL — no popup blocker, no iframe contentDocument issues
+    const blob=new Blob([html],{type:'text/html'});
+    const url=URL.createObjectURL(blob);
+    const win=window.open(url,'_blank');
+    if(!win){toast('Allow pop-ups for this page, then try again','amber');}
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
   }catch(e){
     console.error(e);toast('Could not generate report — check console','red');
   }finally{
