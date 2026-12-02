@@ -1974,9 +1974,9 @@ async function viewLossTrail(){
       <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#1e3a5f;font-family:monospace;font-size:13px;">${o.orderId||'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;color:#374151;font-size:13px;">${o.city||'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;font-weight:600;color:#374151;text-align:right;font-size:13px;">${fN(o.gmv||0)}</td>
-      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;text-align:right;font-size:13px;${o._type==='cn_recd'?'color:#15803d;font-weight:700;':'color:#9ca3af;'}">${o._type==='cn_recd'?fN(o.recoveredAmount||0):'—'}</td>
+      <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;text-align:right;font-size:13px;${o._type==='cn_recd'?'color:#15803d;font-weight:700;':'color:#9ca3af;'}">${o._type==='cn_recd'?(o.recoveredAmount>0?fN(o.recoveredAmount):'—'):'—'}</td>
       <td style="padding:10px 14px;border-bottom:1px solid #f0f0f0;text-align:center;">
-        <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700;${o._type==='cn_recd'?'background:#dcfce7;color:#15803d;':'background:#fef2f2;color:#dc2626;'}">${o._type==='cn_recd'?'CN Received':'Active Loss'}</span>
+        <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700;${o._type==='cn_recd'?'background:#dcfce7;color:#15803d;':'background:#fef2f2;color:#dc2626;'}">${o._type==='cn_recd'?'CN Recd':'Active Loss'}</span>
       </td>
     </tr>`).join('');
     const html=`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loss Trail — RTO Dashboard</title>
@@ -2010,7 +2010,7 @@ async function viewLossTrail(){
     <div class="table-wrap"><table>
       <thead><tr><th>Order ID</th><th>City</th><th>GMV</th><th>Recovered (CN)</th><th>Status</th></tr></thead>
       <tbody>${rows||'<tr><td colspan="5" style="padding:24px;text-align:center;color:#9ca3af;">No orders found</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="2" style="color:#9ca3af;font-size:12px;">TOTAL (${allOrders.length} orders)</td><td style="text-align:right;">${fN(totalGMV)}</td><td style="text-align:right;color:#15803d;">${fN(totalCN)}</td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="2" style="color:#9ca3af;font-size:12px;">TOTAL · ${orders.length} Active Loss + ${recovered.length} CN Recd</td><td style="text-align:right;">${fN(netExposure)}</td><td style="text-align:right;color:#15803d;">${totalCN>0?fN(totalCN):'—'}</td><td></td></tr></tfoot>
     </table></div>
     </body></html>`;
     const blob=new Blob([html],{type:'text/html'});
@@ -2310,18 +2310,21 @@ async function generateReport(){
     try{
       const [res2, resCN] = await Promise.all([
         fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+_cq()),
-        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered')
+        fetch(API+'?action=getLossOrders&email='+encodeURIComponent(USER?.email||'')+'&view=recovered').catch(()=>null)
       ]);
       const ld=await res2.json();
       if(ld&&ld.success&&ld.lossTotal!==undefined){
         lossGross=ld.lossTotal||0;
         lossNet=(ld.lossNetAmount>0&&ld.lossNetAmount<=lossGross)?ld.lossNetAmount:lossGross;
       }
-      const cnData=await resCN.json();
-      if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
-        cnRecdCount=cnData.orders.length;
-        cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
-      }
+      // CN received — from validated remarks sheet only (view=recovered)
+      try{
+        const cnData=resCN?await resCN.json():null;
+        if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
+          cnRecdCount=cnData.orders.length;
+          cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
+        }
+      }catch(e){}
     }catch(e){}
 
     const now=new Date();
