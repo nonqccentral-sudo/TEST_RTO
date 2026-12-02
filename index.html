@@ -2582,15 +2582,49 @@ async function handleLossRecovery(inp){
   const rows=XLSX.utils.sheet_to_json(sh,{header:1,raw:true,defval:''});
   if(rows.length<2){hideOv();toast('File empty','red');inp.value='';return;}
   const hdr=rows[0].map(h=>String(h||'').toLowerCase().trim());
-  const oi=hdr.findIndex(h=>h.includes('order'));const ai=hdr.findIndex(h=>h.includes('amount')||h.includes('recovered'));
+  const oi=hdr.findIndex(h=>h.includes('order'));
+  const ci=hdr.findIndex(h=>h.includes('cn')||h.includes('credit note')||h.includes('credit_note'));
+  const gi=hdr.findIndex(h=>h.includes('gmv')||h.includes('gross'));
+  const ai=hdr.findIndex(h=>h.includes('amount')||h.includes('recovered'));
   const ri=hdr.findIndex(h=>h.includes('ref'));const di=hdr.findIndex(h=>h.includes('date'));
-  if(oi<0||ai<0){hideOv();toast('Cannot find Order ID or Recovered Amount column','red');inp.value='';return;}
-  const recoveryRows=rows.slice(1).filter(r=>r[oi]).map(r=>({orderId:String(r[oi]||'').trim(),recoveredAmount:parseFloat(r[ai])||0,recoveryRef:ri>=0?String(r[ri]||'').trim():'',recoveryDate:di>=0?String(r[di]||'').trim():''}));
-  hideOv();if(!recoveryRows.length){toast('No data rows found','amber');inp.value='';return;}
+
+  // All three mandatory columns must exist
+  const missing=[];
+  if(oi<0)missing.push('Order ID');
+  if(ci<0)missing.push('CN Number');
+  if(gi<0)missing.push('GMV');
+  if(missing.length){hideOv();toast('Missing required column(s): '+missing.join(', '),'red');inp.value='';return;}
+
+  const dataRows=rows.slice(1).filter(r=>r[oi]||r[ci]||r[gi]);
+  if(!dataRows.length){hideOv();toast('No data rows found','amber');inp.value='';return;}
+
+  // Row-level validation — all 3 fields must be non-empty on EVERY row
+  const invalid=[];
+  dataRows.forEach((r,idx)=>{
+    const lacks=[];
+    if(!String(r[oi]||'').trim()) lacks.push('Order ID');
+    if(!String(r[ci]||'').trim()) lacks.push('CN Number');
+    if(!r[gi]&&r[gi]!==0)         lacks.push('GMV');
+    if(lacks.length) invalid.push('Row '+(idx+2)+': '+lacks.join(', ')+' missing');
+  });
+  if(invalid.length){
+    hideOv();
+    toast(invalid.length+' row(s) missing required fields — fix file and re-upload','red');
+    console.warn('[Loss Recovery] Validation failed:\n'+invalid.join('\n'));
+    inp.value='';return;
+  }
+
+  const recoveryRows=dataRows.map(r=>({
+    orderId:String(r[oi]||'').trim(),
+    cnNumber:String(r[ci]||'').trim(),
+    gmv:parseFloat(r[gi])||0,
+    recoveredAmount:ai>=0?(parseFloat(r[ai])||0):0,
+    recoveryRef:ri>=0?String(r[ri]||'').trim():'',
+    recoveryDate:di>=0?String(r[di]||'').trim():''
+  }));
+  hideOv();
   const missingAmt=recoveryRows.filter(r=>!r.recoveredAmount||r.recoveredAmount<=0);
-  const missingRef=recoveryRows.filter(r=>!r.recoveryRef);
-  if(missingAmt.length){toast('Amount Recovered missing or zero in '+missingAmt.length+' row(s)','red');inp.value='';return;}
-  if(missingRef.length){toast('Ref Number missing in '+missingRef.length+' row(s)','red');inp.value='';return;}
+  if(missingAmt.length){toast('Recovered Amount missing or zero in '+missingAmt.length+' row(s) — CN Number and GMV found but amount blank','red');inp.value='';return;}
   // ── Dedup: fetch already-uploaded orderIds before saving ──
   showOv('Checking for duplicates…','Fetching existing records');
   let alreadyIds=new Set();
