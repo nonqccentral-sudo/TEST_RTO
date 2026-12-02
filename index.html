@@ -2340,13 +2340,15 @@ async function generateReport(){
         lossNet=(ld.lossNetAmount>0&&ld.lossNetAmount<=lossGross)?ld.lossNetAmount:lossGross;
       }
       // CN received — from validated remarks sheet only (view=recovered)
+      let _cnDebug='';
       try{
         const cnData=resCN?await resCN.json():null;
+        _cnDebug=JSON.stringify(cnData).slice(0,300);
         if(cnData&&cnData.success&&Array.isArray(cnData.orders)&&cnData.orders.length){
           cnRecdCount=cnData.orders.length;
           cnRecdAmt=cnData.orders.reduce((s,o)=>s+(o.recoveredAmount||0),0);
         }
-      }catch(e){}
+      }catch(e){_cnDebug='ERROR: '+e.message;}
     }catch(e){}
 
     const now=new Date();
@@ -2532,6 +2534,7 @@ async function generateReport(){
       ${cnRecdCount>0?`<tr><td style="color:#15803d;font-weight:600;">CN Received (Pending Removal)</td><td style="color:#15803d;font-weight:700;">${cnRecdCount}</td><td style="color:#15803d;font-weight:700;">−${f(cnRecdAmt)}</td></tr>`:''}
     </tbody>
   </table>`:''}
+  <div style="margin:4px 0 8px;padding:6px 10px;background:#fef9c3;border:1px solid #fde047;border-radius:6px;font-size:10px;font-family:monospace;color:#713f12;word-break:break-all;">[DEBUG CN] count=${cnRecdCount} amt=${cnRecdAmt} raw=${_cnDebug}</div>
 
   <div class="ftr">
     <div class="ftr-left">Generated automatically · 1mg RTO Operations Dashboard<br>Report generated: ${genTime}</div>
