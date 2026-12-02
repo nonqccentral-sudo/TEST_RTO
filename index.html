@@ -2416,9 +2416,15 @@ async function generateReport(){
     body{background:#fff;}
     .page{padding:20px 24px;}
     .hdr,.exec,.kpi-box{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .action-bar{display:none!important;}
   }
 </style></head>
 <body>
+<div class="action-bar" style="position:sticky;top:0;z-index:99;background:#1e3a5f;padding:10px 24px;display:flex;gap:10px;align-items:center;justify-content:flex-end;">
+  <span style="color:#94a3b8;font-size:11px;margin-right:auto;font-family:Segoe UI,sans-serif;">1mg RTO Operations Report — ${today}</span>
+  <button onclick="window.print()" style="background:#3b82f6;color:#fff;border:none;padding:7px 16px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;">🖨️ Print / Save PDF</button>
+  <button onclick="(()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([document.documentElement.outerHTML],{type:'text/html'}));a.download='RTO_Report_${today}.html';a.click();})()" style="background:#10b981;color:#fff;border:none;padding:7px 16px;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;">⬇️ Download HTML</button>
+</div>
 <div class="page">
 
   <div class="conf">Internal Use Only &nbsp;·&nbsp; 1mg Logistics &amp; Operations</div>
