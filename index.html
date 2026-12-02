@@ -1979,11 +1979,30 @@ async function viewLossTrail(){
         <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:700;${o._type==='cn_recd'?'background:#dcfce7;color:#15803d;':'background:#fef2f2;color:#dc2626;'}">${o._type==='cn_recd'?'CN Recd':'Active Loss'}</span>
       </td>
     </tr>`).join('');
+    // Build CSV data for download
+    const csvRows=[['Order ID','City','GMV','CN Received Amount','Status']];
+    allOrders.forEach(o=>{
+      csvRows.push([
+        o.orderId||'',
+        o.city||'',
+        o.gmv||0,
+        o._type==='cn_recd'?(o.recoveredAmount||0):'',
+        o._type==='cn_recd'?'CN Recd':'Active Loss'
+      ]);
+    });
+    csvRows.push(['','','TOTAL GMV',netExposure,'']);
+    csvRows.push(['','','TOTAL CN Recd',totalCN,'']);
+    const csvStr=csvRows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    const csvB64=btoa(unescape(encodeURIComponent(csvStr)));
+    const fname='Loss_Trail_'+new Date().toISOString().slice(0,10)+'.csv';
+
     const html=`<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Loss Trail — RTO Dashboard</title>
     <style>*{box-sizing:border-box;margin:0;padding:0;}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f6fb;color:#1e3a5f;}
-    .header{background:linear-gradient(135deg,#1e3a5f 0%,#2d5a8e 100%);color:#fff;padding:20px 32px;display:flex;align-items:center;gap:16px;}
-    .header h1{font-size:20px;font-weight:800;letter-spacing:-0.3px;}
+    .header{background:linear-gradient(135deg,#1e3a5f 0%,#2d5a8e 100%);color:#fff;padding:20px 32px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;}
+    .header-left{display:flex;align-items:center;gap:14px;}
     .header .sub{font-size:13px;opacity:0.75;margin-top:3px;}
+    .dl-btn{display:inline-flex;align-items:center;gap:7px;padding:10px 20px;background:#fff;color:#1e3a5f;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.12);}
+    .dl-btn:hover{background:#f0f4ff;}
     .summary{display:flex;gap:16px;padding:20px 32px;flex-wrap:wrap;}
     .s-card{background:#fff;border-radius:12px;padding:16px 20px;min-width:160px;box-shadow:0 1px 4px rgba(0,0,0,0.07);border-left:4px solid #e5e7eb;}
     .s-card.red{border-left-color:#dc2626;}.s-card.green{border-left-color:#15803d;}.s-card.blue{border-left-color:#1e3a5f;}
@@ -1995,22 +2014,25 @@ async function viewLossTrail(){
     thead tr{background:#1e3a5f;}
     thead th{padding:12px 14px;text-align:left;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:rgba(255,255,255,0.75);}
     thead th:nth-child(3),thead th:nth-child(4){text-align:right;}thead th:nth-child(5){text-align:center;}
-    tfoot tr{background:#f8fafc;border-top:2px solid #1e3a5f;}
+    tfoot tr{background:#f0f4ff;border-top:2px solid #1e3a5f;}
     tfoot td{padding:12px 14px;font-weight:800;font-size:13px;color:#1e3a5f;}
     tfoot td:nth-child(3),tfoot td:nth-child(4){text-align:right;}
-    .ts{font-size:11px;color:#9ca3af;padding:16px 32px 0;}
+    .ts{font-size:11px;color:#9ca3af;padding:12px 32px;}
     </style></head><body>
-    <div class="header"><div>&#128176;</div><div><div class="h1" style="font-size:20px;font-weight:800;">Loss Trail</div><div class="sub">All Loss / Lost marked orders — Active + CN Received</div></div></div>
-    <div class="ts">Generated ${new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} · ${allOrders.length} total orders</div>
+    <div class="header">
+      <div class="header-left"><div style="font-size:28px;">&#128176;</div><div><div style="font-size:20px;font-weight:800;">Loss Trail</div><div class="sub">Active Loss + CN Received — complete order history</div></div></div>
+      <a class="dl-btn" href="data:text/csv;base64,${csvB64}" download="${fname}">&#11015; Download CSV</a>
+    </div>
+    <div class="ts">Generated ${new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} &nbsp;·&nbsp; ${orders.length} active loss &nbsp;·&nbsp; ${recovered.length} CN received</div>
     <div class="summary">
-      <div class="s-card red"><div class="s-label">Active Loss Exposure</div><div class="s-val">${fN(netExposure)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${orders.length} orders</div></div>
-      <div class="s-card green"><div class="s-label">CN Received (Recovery)</div><div class="s-val">${fN(totalCN)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${recovered.length} orders</div></div>
-      <div class="s-card blue"><div class="s-label">Total GMV (All)</div><div class="s-val">${fN(totalGMV)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${allOrders.length} orders</div></div>
+      <div class="s-card red"><div class="s-label">Active Loss Exposure</div><div class="s-val">${fN(netExposure)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${orders.length} orders still on dashboard</div></div>
+      <div class="s-card green"><div class="s-label">CN Received (Recovered)</div><div class="s-val">${totalCN>0?fN(totalCN):'—'}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${recovered.length} orders removed from dashboard</div></div>
+      <div class="s-card blue"><div class="s-label">Total GMV (All Orders)</div><div class="s-val">${fN(totalGMV)}</div><div style="font-size:11px;color:#9ca3af;margin-top:4px;">${allOrders.length} orders total</div></div>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Order ID</th><th>City</th><th>GMV</th><th>Recovered (CN)</th><th>Status</th></tr></thead>
+      <thead><tr><th>Order ID</th><th>City</th><th>GMV</th><th>CN Recd Amount</th><th>Status</th></tr></thead>
       <tbody>${rows||'<tr><td colspan="5" style="padding:24px;text-align:center;color:#9ca3af;">No orders found</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="2" style="color:#9ca3af;font-size:12px;">TOTAL · ${orders.length} Active Loss + ${recovered.length} CN Recd</td><td style="text-align:right;">${fN(netExposure)}</td><td style="text-align:right;color:#15803d;">${totalCN>0?fN(totalCN):'—'}</td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="2" style="color:#6b7280;font-size:12px;font-weight:600;">${orders.length} Active + ${recovered.length} CN Recd</td><td style="text-align:right;">${fN(netExposure)}</td><td style="text-align:right;color:#15803d;font-weight:800;">${totalCN>0?fN(totalCN):'—'}</td><td></td></tr></tfoot>
     </table></div>
     </body></html>`;
     const blob=new Blob([html],{type:'text/html'});
